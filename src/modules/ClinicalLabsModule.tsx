@@ -1,0 +1,925 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Download,
+  FileSpreadsheet,
+  FileUp,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { useHealth } from '../context/HealthContext';
+import { PRIORITY_MARKERS } from '../data/initialClinicalData';
+import { LabIndicator, LabReport } from '../types/health';
+import {
+  classifyLabIndicator,
+  exportLabsCSV,
+  exportLabsPDF,
+  getLabStatusDisplay,
+  getTodayKey,
+} from '../lib/healthUtils';
+import { authedFetch } from '../lib/apiClient';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+
+export const ClinicalLabsModule: React.FC = () => {
+  const { profile, labReports, addLabReport, updateLabReport, deleteLabReport } = useHealth();
+  const [subTab, setSubTab] = useState<'prioritarios' | 'expediente' | 'comparar'>('prioritarios');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
+  const [selectedTrendKey, setSelectedTrendKey] = useState<string>('psa_total');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editingReport, setEditingReport] = useState<LabReport | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+
+  // Form state for manual add / edit / AI OCR confirmation
+  const [formDate, setFormDate] = useState(getTodayKey());
+  const [formLabName, setFormLabName] = useState('');
+  const [formCategory, setFormCategory] = useState('Química sanguínea');
+  const [formCustomCategory, setFormCustomCategory] = useState('');
+  const [formFasting, setFormFasting] = useState(true);
+  const [formNotes, setFormNotes] = useState('');
+  const [formAttachmentName, setFormAttachmentName] = useState('');
+  const [formIndicators, setFormIndicators] = useState<LabIndicator[]>([
+    {
+      key: 'glucosa',
+      name: 'Glucosa en ayunas',
+      numericValue: 98,
+      unit: 'mg/dL',
+      labRefText: '60–109',
+      labMin: 60,
+      labMax: 109,
+      status: 'dentro_rango',
+    },
+  ]);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrNotice, setOcrNotice] = useState('');
+  const [ocrError, setOcrError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Quick renal follow-up form (TFGe + Albúmina/Creatinina)
+  const [showRenalQuick, setShowRenalQuick] = useState(false);
+  const [tfgeVal, setTfgeVal] = useState('');
+  const [acrVal, setAcrVal] = useState('');
+  const [renalDate, setRenalDate] = useState(getTodayKey());
+
+  const sortedReports = useMemo(
+    () => [...labReports].sort((a, b) => b.date.localeCompare(a.date)),
+    [labReports]
+  );
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(sortedReports.map((r) => r.category));
+    return ['Todas', ...Array.from(set)];
+  }, [sortedReports]);
+
+  // Extract historical series for any indicator key
+  const getIndicatorHistory = (key: string) => {
+    const points: { date: string; value: number; labRef: string; notes: string }[] = [];
+    const chronological = [...labReports].sort((a, b) => a.date.localeCompare(b.date));
+    for (const r of chronological) {
+      const match = r.indicators.find(
+        (i) => i.key === key || i.name.toLowerCase().includes(key.replace(/_/g, ' '))
+      );
+      if (match && match.numericValue !== undefined) {
+        points.push({
+          date: r.date,
+          value: match.numericValue,
+          labRef: match.labRefText,
+          notes: r.medicalNotes || '',
+        });
+      }
+    }
+    return points;
+  };
+
+  // All unique numeric indicator keys for trend comparison
+  const comparableKeys = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; unit: string }>();
+    for (const r of labReports) {
+      for (const i of r.indicators) {
+        if (i.numericValue !== undefined && !map.has(i.key)) {
+          map.set(i.key, { key: i.key, name: i.name, unit: i.unit });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [labReports]);
+
+  const openCreateModal = () => {
+    setEditingReport(null);
+    setFormDate(getTodayKey());
+    setFormLabName('');
+    setFormCategory('Química sanguínea');
+    setFormCustomCategory('');
+    setFormFasting(true);
+    setFormNotes('');
+    setFormAttachmentName('');
+    setOcrNotice('');
+    setOcrError('');
+    setFormIndicators([
+      {
+        key: 'indicador_1',
+        name: '',
+        numericValue: undefined,
+        textValue: '',
+        unit: 'mg/dL',
+        labRefText: '',
+        status: 'dentro_rango',
+      },
+    ]);
+    setShowAddModal(true);
+  };
+
+  const openEditModal = (rep: LabReport) => {
+    setEditingReport(rep);
+    setFormDate(rep.date);
+    setFormLabName(rep.labName || '');
+    setFormCategory(rep.category);
+    setFormCustomCategory('');
+    setFormFasting(rep.fasting);
+    setFormNotes(rep.medicalNotes || '');
+    setFormAttachmentName(rep.attachmentName || '');
+    setOcrNotice('');
+    setOcrError('');
+    setFormIndicators(rep.indicators);
+    setShowAddModal(true);
+  };
+
+  const handleFileOCR = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOcrError('');
+    setOcrNotice('');
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowed.includes(file.type)) {
+      setOcrError('Sube una fotografía JPG, PNG, WebP o un archivo PDF.');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      setOcrError('El archivo supera los 6 MB. Comprímelo o toma una foto más ligera.');
+      return;
+    }
+
+    setOcrLoading(true);
+    setFormAttachmentName(file.name);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = String(reader.result || '');
+          resolve(res.includes(',') ? res.split(',')[1] : res);
+        };
+        reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+        reader.readAsDataURL(file);
+      });
+
+      const resp = await authedFetch('/api/ai/extract-lab', {
+        method: 'POST',
+        body: JSON.stringify({ fileBase64: base64, mimeType: file.type }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'No se pudo extraer el estudio.');
+
+      const ext = data.extracted;
+      if (ext.date && /^\d{4}-\d{2}-\d{2}$/.test(ext.date)) setFormDate(ext.date);
+      if (ext.labName) setFormLabName(ext.labName);
+      if (ext.category) setFormCategory(ext.category);
+      if (typeof ext.fasting === 'boolean') setFormFasting(ext.fasting);
+      if (Array.isArray(ext.indicators) && ext.indicators.length > 0) {
+        const mapped: LabIndicator[] = ext.indicators.map(
+          (item: {
+            name: string;
+            numericValue?: number;
+            textValue?: string;
+            unit?: string;
+            labRefText?: string;
+            labMin?: number;
+            labMax?: number;
+          }) => {
+            const key = item.name
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^a-z0-9]+/g, '_')
+              .replace(/^_|_$/g, '');
+            const base: Partial<LabIndicator> = {
+              key: key || 'indicador',
+              name: item.name,
+              numericValue: typeof item.numericValue === 'number' ? item.numericValue : undefined,
+              textValue: item.textValue || undefined,
+              unit: item.unit || '',
+              labRefText: item.labRefText || '',
+              labMin: typeof item.labMin === 'number' ? item.labMin : undefined,
+              labMax: typeof item.labMax === 'number' ? item.labMax : undefined,
+            };
+            return {
+              ...base,
+              status: classifyLabIndicator(base),
+            } as LabIndicator;
+          }
+        );
+        setFormIndicators(mapped);
+        setOcrNotice(
+          'Valores extraídos automáticamente. Revisa cada cifra y rango de referencia antes de confirmar y guardar.'
+        );
+      } else {
+        setOcrError('No se detectaron indicadores claros en el archivo. Puedes ingresarlos manualmente abajo.');
+      }
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Error al procesar el documento.');
+    } finally {
+      setOcrLoading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = formIndicators
+      .filter((i) => i.name.trim().length > 0)
+      .map((i) => ({
+        ...i,
+        key:
+          i.key ||
+          i.name
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '_'),
+        status: classifyLabIndicator({ ...i, status: i.status }),
+      }));
+    if (cleaned.length === 0) return;
+
+    setSaving(true);
+    try {
+      const finalCategory = formCategory === 'Otro estudio' && formCustomCategory.trim() ? formCustomCategory.trim() : formCategory;
+      const payload = {
+        date: formDate,
+        labName: formLabName.trim() || 'Laboratorio clínico',
+        category: finalCategory,
+        fasting: formFasting,
+        indicators: cleaned,
+        medicalNotes: formNotes.trim(),
+        attachmentName: formAttachmentName || undefined,
+      };
+      if (editingReport) {
+        await updateLabReport(editingReport.id, payload);
+      } else {
+        await addLabReport(payload);
+      }
+      setShowAddModal(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveRenalComplementary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const indicators: LabIndicator[] = [];
+    if (tfgeVal) {
+      const v = Number(tfgeVal);
+      indicators.push({
+        key: 'tfge',
+        name: 'Filtración glomerular estimada (TFGe)',
+        numericValue: v,
+        unit: 'mL/min/1.73m²',
+        labRefText: 'Mayor de 60',
+        labMin: 60,
+        status: v < 60 ? 'valoracion_medica' : v < 75 ? 'cercano_limite' : 'dentro_rango',
+      });
+    }
+    if (acrVal) {
+      const v = Number(acrVal);
+      indicators.push({
+        key: 'albumina_creatinina',
+        name: 'Relación albúmina/creatinina en orina',
+        numericValue: v,
+        unit: 'mg/g',
+        labRefText: 'Menor de 30',
+        labMax: 30,
+        status: v >= 30 ? 'valoracion_medica' : v >= 20 ? 'cercano_limite' : 'dentro_rango',
+      });
+    }
+    if (indicators.length === 0) return;
+    await addLabReport({
+      date: renalDate,
+      labName: 'Estudio complementario renal',
+      category: 'Función renal',
+      fasting: true,
+      indicators,
+      medicalNotes: 'Registro complementario de función renal (TFGe / albúmina-creatinina).',
+    });
+    setTfgeVal('');
+    setAcrVal('');
+    setShowRenalQuick(false);
+  };
+
+  if (!profile) return null;
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white">
+            Mis análisis clínicos
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Expediente personal con diferenciación entre rangos de laboratorio y criterios clínicos. Sin diagnósticos automáticos.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => exportLabsCSV(sortedReports)}
+            className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportLabsPDF(profile, sortedReports)}
+            className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            <span>PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Registrar análisis / Subir PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit border border-slate-200 dark:border-slate-800">
+        {(
+          [
+            ['prioritarios', 'Valores que debo mejorar (6)'],
+            ['expediente', `Expediente completo (${sortedReports.length})`],
+            ['comparar', 'Gráficas y tendencias'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSubTab(id)}
+            className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === id
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: Valores que debo mejorar (Section 6) */}
+      {subTab === 'prioritarios' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+            <div className="text-sm text-slate-600 dark:text-slate-300">
+              ¿Ya cuentas con resultados de <strong>TFGe (filtración glomerular estimada)</strong> o{' '}
+              <strong>relación albúmina/creatinina en orina</strong>?
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRenalQuick((v) => !v)}
+              className="min-h-[40px] px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-100"
+            >
+              {showRenalQuick ? 'Ocultar formulario' : 'Registrar TFGe / Albúmina-Creatinina'}
+            </button>
+          </div>
+
+          {showRenalQuick && (
+            <form
+              onSubmit={handleSaveRenalComplementary}
+              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
+            >
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fecha</label>
+                <input type="date" value={renalDate} onChange={(e) => setRenalDate(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">TFGe (mL/min/1.73m²)</label>
+                <input type="number" step="0.1" value={tfgeVal} onChange={(e) => setTfgeVal(e.target.value)} placeholder="Ej. 62" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Albúmina/Creatinina (mg/g)</label>
+                <input type="number" step="0.1" value={acrVal} onChange={(e) => setAcrVal(e.target.value)} placeholder="Ej. 12" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
+              </div>
+              <button type="submit" className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+                Guardar estudio renal
+              </button>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            {PRIORITY_MARKERS.map((meta) => {
+              const history = getIndicatorHistory(meta.key);
+              const latest = history[history.length - 1];
+              const previous = history.length > 1 ? history[history.length - 2] : null;
+              const diff = latest && previous ? Number((latest.value - previous.value).toFixed(2)) : null;
+
+              const headerColor =
+                meta.priorityLevel === 'alta'
+                  ? 'text-red-700 dark:text-red-400'
+                  : meta.priorityLevel === 'seguimiento'
+                  ? 'text-orange-700 dark:text-orange-400'
+                  : 'text-amber-700 dark:text-amber-400';
+
+              const lineStroke =
+                meta.priorityLevel === 'alta'
+                  ? '#dc2626'
+                  : meta.priorityLevel === 'seguimiento'
+                  ? '#ea580c'
+                  : '#d97706';
+
+              return (
+                <article
+                  key={meta.key}
+                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 md:p-6 space-y-4"
+                >
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className={`text-xs font-semibold ${headerColor}`}>{meta.statusLabel}</p>
+                      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mt-0.5">
+                        {meta.title}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Ref. laboratorio: {meta.labRef} · Meta clínica: {meta.clinicalTarget}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <p className="text-2xl font-display font-bold text-slate-900 dark:text-white">
+                        {latest ? latest.value : '—'}{' '}
+                        <span className="text-xs font-normal text-slate-500">{meta.unit}</span>
+                      </p>
+                      {previous && diff !== null ? (
+                        <p className="text-xs text-slate-500 flex items-center justify-end gap-1 mt-0.5">
+                          {diff > 0 ? (
+                            <ArrowUpRight className="w-3.5 h-3.5 text-orange-600" />
+                          ) : (
+                            <ArrowDownRight className="w-3.5 h-3.5 text-emerald-600" />
+                          )}
+                          <span>
+                            Anterior: {previous.value} ({diff > 0 ? `+${diff}` : diff})
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-400 mt-0.5">{latest?.date || 'Sin registro'}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Mini historical chart */}
+                  <div className="h-28 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={history.length > 0 ? history : [{ date: '2026-11-26', value: 0, labRef: '', notes: '' }]}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#94a3b825" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="#94a3b8" />
+                        <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" width={40} domain={['auto', 'auto']} />
+                        <Tooltip />
+                        <Line type="monotone" dataKey="value" stroke={lineStroke} strokeWidth={2.5} dot={{ r: 4 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {meta.simpleExplanation}
+                  </p>
+
+                  {meta.disclaimerNote && (
+                    <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 p-3 flex items-start gap-2 text-xs text-red-800 dark:text-red-200">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{meta.disclaimerNote}</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <div className="space-y-1.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Posibles factores (no es diagnóstico)
+                      </p>
+                      <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
+                        {meta.possibleCauses.map((c) => (
+                          <li key={c}>{c}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">Recomendaciones prácticas</p>
+                      <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
+                        {meta.recommendations.map((rec) => (
+                          <li key={rec}>{rec}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span>Próxima revisión sugerida: {meta.nextReviewWindow}</span>
+                    {latest?.notes && <span className="truncate max-w-xs">Nota: {latest.notes}</span>}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Expediente Completo */}
+      {subTab === 'expediente' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`min-h-[36px] px-3.5 rounded-xl border text-xs font-medium transition-colors ${
+                  selectedCategory === cat
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-5">
+            {sortedReports
+              .filter((r) => selectedCategory === 'Todas' || r.category === selectedCategory)
+              .map((report) => (
+                <section
+                  key={report.id}
+                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
+                >
+                  <div className="p-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800">
+                    <div>
+                      <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+                        {report.category}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {report.date} · {report.labName} · {report.fasting ? 'En ayunas' : 'Sin ayuno'}
+                        {report.attachmentName ? ` · Adjunto: ${report.attachmentName}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(report)}
+                        className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        Editar / Notas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTargetId(report.id)}
+                        aria-label="Eliminar estudio"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400 text-left">
+                          <th className="py-2.5 px-4 font-semibold">Indicador</th>
+                          <th className="py-2.5 px-4 font-semibold text-right">Resultado</th>
+                          <th className="py-2.5 px-4 font-semibold">Referencia Lab</th>
+                          <th className="py-2.5 px-4 font-semibold">Clasificación orientativa</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {report.indicators.map((ind, idx) => {
+                          const disp = getLabStatusDisplay(ind.status);
+                          return (
+                            <tr key={`${report.id}-${ind.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                              <td className="py-2.5 px-4">
+                                <p className="font-medium text-slate-900 dark:text-slate-100">{ind.name}</p>
+                                {ind.clinicalNote && (
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
+                                    {ind.clinicalNote}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                {ind.numericValue !== undefined ? ind.numericValue : ind.textValue}{' '}
+                                <span className="text-xs font-sans font-normal text-slate-500">{ind.unit}</span>
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
+                                <div>{ind.labRefText}</div>
+                                {ind.clinicalRefText && (
+                                  <div className="text-amber-700 dark:text-amber-400 mt-0.5">{ind.clinicalRefText}</div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4">
+                                <span className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {report.medicalNotes && (
+                    <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+                      <strong>Observaciones médicas:</strong> {report.medicalNotes}
+                    </div>
+                  )}
+                </section>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Gráficas históricas y comparación */}
+      {subTab === 'comparar' && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
+                Evolución histórica por indicador
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Selecciona cualquier parámetro para ver su tendencia en el tiempo conforme registres nuevos estudios.
+              </p>
+            </div>
+            <select
+              value={selectedTrendKey}
+              onChange={(e) => setSelectedTrendKey(e.target.value)}
+              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-medium"
+            >
+              {comparableKeys.map((k) => (
+                <option key={k.key} value={k.key}>
+                  {k.name} ({k.unit || 'valor'})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={getIndicatorHistory(selectedTrendKey)}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b830" />
+                <XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 12 }} />
+                <YAxis stroke="#64748b" tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
+                <Tooltip />
+                <Line type="monotone" dataKey="value" name="Resultado" stroke="#059669" strokeWidth={3} dot={{ r: 5 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Register / Edit / AI Extract Lab Report */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 my-8 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
+                  {editingReport ? 'Editar análisis clínico' : 'Registrar nuevo estudio clínico'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Puedes subir una fotografía o PDF para extraer valores con IA y confirmarlos manualmente antes de guardar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* OCR / AI Upload box */}
+            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-700 dark:text-slate-300">
+                  <p className="font-semibold text-slate-900 dark:text-white">Extraer resultados desde foto o PDF con IA</p>
+                  <p className="mt-0.5">La IA leerá los datos del documento y te pedirá confirmación manual en la tabla de abajo.</p>
+                </div>
+              </div>
+              <label className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0">
+                <FileUp className="w-4 h-4" />
+                <span>{ocrLoading ? 'Analizando...' : 'Subir foto o PDF'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  disabled={ocrLoading}
+                  onChange={handleFileOCR}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {ocrNotice && (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                {ocrNotice}
+              </div>
+            )}
+            {ocrError && (
+              <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+                {ocrError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveReport} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fecha del estudio</label>
+                  <input type="date" required value={formDate} onChange={(e) => setFormDate(e.target.value)} className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Tipo de estudio</label>
+                  <select value={formCategory} onChange={(e) => setFormCategory(e.target.value)} className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm">
+                    <option>Química sanguínea</option>
+                    <option>Hemoglobina glucosilada</option>
+                    <option>Antígeno prostático</option>
+                    <option>Biometría hemática</option>
+                    <option>Examen general de orina</option>
+                    <option>Perfil de lípidos</option>
+                    <option>Perfil hepático</option>
+                    <option>Función renal</option>
+                    <option>Otro estudio</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Laboratorio</label>
+                  <input type="text" value={formLabName} onChange={(e) => setFormLabName(e.target.value)} placeholder="Ej. Salud Digna / Chopo" className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
+                </div>
+              </div>
+
+              {formCategory === 'Otro estudio' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Nombre del nuevo tipo de estudio</label>
+                  <input type="text" required value={formCustomCategory} onChange={(e) => setFormCustomCategory(e.target.value)} placeholder="Ej. Perfil tiroideo, Vitamina D" className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input type="checkbox" checked={formFasting} onChange={(e) => setFormFasting(e.target.checked)} className="rounded" />
+                <span>Estudio realizado en ayunas</span>
+              </label>
+
+              {/* Editable indicators list */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Indicadores (confirma valores antes de guardar)</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormIndicators((prev) => [
+                        ...prev,
+                        { key: `ind_${prev.length + 1}`, name: '', numericValue: undefined, unit: '', labRefText: '', status: 'dentro_rango' },
+                      ])
+                    }
+                    className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    + Agregar indicador
+                  </button>
+                </div>
+
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {formIndicators.map((ind, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Indicador"
+                        value={ind.name}
+                        onChange={(e) =>
+                          setFormIndicators((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                          )
+                        }
+                        className="col-span-4 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Valor"
+                        value={ind.numericValue !== undefined ? String(ind.numericValue) : ind.textValue || ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const num = Number(raw);
+                          setFormIndicators((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    numericValue: raw.trim() !== '' && !Number.isNaN(num) ? num : undefined,
+                                    textValue: raw.trim() !== '' && Number.isNaN(num) ? raw : undefined,
+                                  }
+                                : item
+                            )
+                          );
+                        }}
+                        className="col-span-2 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs tabular-nums"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Unidad"
+                        value={ind.unit}
+                        onChange={(e) =>
+                          setFormIndicators((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, unit: e.target.value } : item))
+                          )
+                        }
+                        className="col-span-2 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Ref. Lab"
+                        value={ind.labRefText}
+                        onChange={(e) =>
+                          setFormIndicators((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, labRefText: e.target.value } : item))
+                          )
+                        }
+                        className="col-span-3 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFormIndicators((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 min-h-[38px] flex items-center justify-center text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Observaciones médicas</label>
+                <textarea
+                  rows={2}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  placeholder="Anota indicaciones o comentarios de tu médico..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+                >
+                  {saving ? 'Guardando...' : 'Confirmar y guardar estudio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTargetId)}
+        title="Eliminar estudio clínico"
+        description="Esta acción eliminará permanentemente este estudio de tu expediente en la nube. ¿Deseas continuar?"
+        confirmLabel="Eliminar estudio"
+        onCancel={() => setDeleteTargetId(null)}
+        onConfirm={async () => {
+          if (deleteTargetId) {
+            await deleteLabReport(deleteTargetId);
+            setDeleteTargetId(null);
+          }
+        }}
+      />
+    </div>
+  );
+};

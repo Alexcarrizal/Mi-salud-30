@@ -1,0 +1,1148 @@
+# DESARROLLO DE APLICACIÓN WEB — MI SALUD 360
+
+Actúa como un desarrollador senior full stack, especialista en diseño UX/UI, aplicaciones de bienestar, gestión de información clínica y planificación nutricional.
+
+Desarrolla una aplicación web completamente funcional llamada **Mi Salud 360 — Asistente Personal de Salud**, enfocada en ayudar a una persona a mejorar sus hábitos alimenticios, controlar su hidratación, monitorear sus análisis clínicos, reducir peso gradualmente y dar seguimiento a sus recomendaciones médicas.
+
+La aplicación debe ser moderna, intuitiva, visualmente atractiva, fácil de utilizar y estar completamente en español de México.
+
+No quiero únicamente una demostración visual. Todos los botones, formularios, registros, filtros, gráficas, configuraciones y funciones deben funcionar correctamente.
+
+---
+
+# 1. PERFIL INICIAL DEL USUARIO
+
+Precargar los siguientes datos, permitiendo modificarlos posteriormente:
+
+- Sexo: Masculino.
+- Edad: 50 años.
+- Peso inicial: 84 kg.
+- Estatura: 165 cm.
+- IMC inicial: 30.85.
+- Primera meta de peso: 80 kg.
+- Segunda meta de peso: 76 kg.
+- Consumo actual de agua natural: Menos de 1 litro diario.
+- Consumo de alcohol: Ocasional.
+- Hipertensión arterial conocida: No.
+- Antecedentes familiares de cáncer de próstata: No.
+- Medicamentos sistémicos reportados: Ninguno.
+- Estudios realizados en ayunas: Sí.
+- Veces que se levanta a orinar durante la noche: 1.
+- Vive solo.
+- Experiencia en cocina: Principiante.
+- Número de personas para preparar alimentos: 1.
+- País: México.
+- Moneda: MXN.
+- Zona horaria: America/Mexico_City.
+
+Agregar un formulario de configuración inicial que permita registrar:
+
+- Alergias alimentarias.
+- Alimentos que no le gustan.
+- Alimentos favoritos.
+- Restricciones médicas.
+- Presupuesto semanal de alimentación.
+- Horarios de trabajo.
+- Horarios de comida.
+- Hora de despertar.
+- Hora de dormir.
+- Utensilios de cocina disponibles.
+- Disponibilidad de refrigerador, congelador, microondas, estufa, licuadora y freidora de aire.
+- Nivel de actividad física.
+
+Todos los datos deben poder actualizarse.
+
+---
+
+# 2. DISEÑO VISUAL Y EXPERIENCIA DE USUARIO
+
+Crear una interfaz premium, moderna y minimalista, inspirada en aplicaciones actuales de salud y bienestar.
+
+Utilizar:
+
+- Verde esmeralda como color principal.
+- Azul para hidratación.
+- Naranja para valores que requieren seguimiento.
+- Rojo para alertas clínicas relevantes.
+- Fondos claros y limpios.
+- Tarjetas con bordes redondeados.
+- Iconos modernos.
+- Gráficas interactivas.
+- Barras de progreso.
+- Animaciones suaves.
+- Tipografía legible.
+- Modo claro y oscuro.
+
+La interfaz debe ser completamente responsive.
+
+En computadora utilizar un menú lateral plegable.
+
+En celular utilizar una barra de navegación inferior con los accesos principales.
+
+Evitar saturar las pantallas con información innecesaria.
+
+Dar prioridad a botones grandes, instrucciones sencillas y navegación rápida.
+
+---
+
+# 3. MENÚ PRINCIPAL
+
+Crear los siguientes módulos:
+
+1. Inicio / Dashboard.
+2. Mis análisis clínicos.
+3. Guía de alimentos.
+4. Menú semanal.
+5. Recetario y preparación.
+6. Lista de compras.
+7. Control de hidratación.
+8. Peso y medidas.
+9. Actividad física.
+10. Metas y hábitos.
+11. Seguimiento médico.
+12. Asistente inteligente.
+13. Historial y reportes.
+14. Configuración.
+
+---
+
+# 4. DASHBOARD PRINCIPAL
+
+El Dashboard debe mostrar de forma resumida todo lo importante del día.
+
+Incluir:
+
+- Saludo personalizado.
+- Fecha actual.
+- Progreso diario de hábitos.
+- Peso actual.
+- IMC actualizado.
+- Meta de peso.
+- Kilogramos pendientes para alcanzar la meta.
+- Agua consumida durante el día.
+- Próxima alarma de hidratación.
+- Desayuno, comida y cena programados.
+- Próxima comida y tiempo de preparación.
+- Actividad física realizada.
+- Próximos estudios clínicos.
+- Próximas citas médicas.
+- Metas semanales.
+- Recomendaciones prioritarias.
+- Recordatorios pendientes.
+
+Agregar una sección llamada **¿Qué tengo que hacer hoy?**
+
+Generar automáticamente una lista de actividades del día, como:
+
+- Tomar agua.
+- Preparar el desayuno.
+- Preparar la comida.
+- Preparar la cena.
+- Caminar.
+- Registrar peso cuando corresponda.
+- Completar hábitos.
+- Asistir a citas médicas programadas.
+
+Permitir marcar cada actividad como completada.
+
+Mostrar un resumen semanal de cumplimiento sin utilizar mensajes culpabilizantes.
+
+---
+
+# 5. MÓDULO DE ANÁLISIS CLÍNICOS
+
+Crear un expediente personal donde se puedan registrar, consultar y comparar estudios clínicos.
+
+Precargar los resultados del 26 de noviembre de 2026.
+
+## Química sanguínea
+
+| Indicador | Resultado | Unidad | Referencia |
+|---|---:|---|---|
+| Glucosa | 102.2 | mg/dL | 60–109 |
+| Urea | 41.1 | mg/dL | 13–43 |
+| Nitrógeno ureico | 19.2 | mg/dL | 6–20 |
+| Creatinina | 1.40 | mg/dL | 0.70–1.33 |
+| Ácido úrico | 6.45 | mg/dL | 2.3–7.60 |
+| Colesterol total | 195 | mg/dL | Menor de 200 |
+| Triglicéridos | 143 | mg/dL | Menor de 150 |
+| Bilirrubina total | 0.56 | mg/dL | 0.2–1.3 |
+| Bilirrubina directa | 0.13 | mg/dL | 0–0.3 |
+| Bilirrubina indirecta | 0.43 | mg/dL | 0–1.1 |
+| TGO | 24.1 | U/L | 5–38 |
+| TGP | 29.2 | U/L | 10–40 |
+| GGT | 59.2 | U/L | 7–55 |
+| Fosfatasa alcalina | 221 | U/L | 65–240 |
+
+## Hemoglobina glucosilada
+
+- HbA1c: 5.10%.
+- Glucosa promedio estimada: 99.7 mg/dL.
+
+## Antígeno prostático
+
+- PSA total: 5.70 ng/mL.
+- Referencia del laboratorio: Menor de 4.0 ng/mL.
+
+## Biometría hemática
+
+- Eritrocitos: 5.27 millones/mm³.
+- Hemoglobina: 16.9 g/dL.
+- Hematocrito: 43.8%.
+- VCM: 83.8 fL.
+- HCM: 32.0 pg.
+- Concentración corpuscular media de hemoglobina: 36.5 g/dL.
+- Índice de distribución eritrocitaria: 11.8%.
+- Plaquetas: 222 mil/mm³.
+- Volumen plaquetario medio: 7.0 fL.
+- Leucocitos: 6.51 mil/mm³.
+- Linfocitos absolutos: 2.02 mil/mm³.
+- Monocitos absolutos: 0.33 mil/mm³.
+- Eosinófilos absolutos: 0.06 mil/mm³.
+- Basófilos absolutos: 0.06 mil/mm³.
+- Neutrófilos absolutos: 4.04 mil/mm³.
+- Neutrófilos segmentados: 62%.
+- Linfocitos: 31%.
+- Monocitos: 5%.
+- Eosinófilos: 1%.
+- Basófilos: 1%.
+
+## Examen general de orina
+
+- Color: Amarillo.
+- Aspecto: Transparente.
+- pH: 5.0.
+- Densidad: 1.020.
+- Proteínas: Negativo.
+- Glucosa: Negativo.
+- Cetonas: Negativo.
+- Sangre: Negativo.
+- Nitritos: Negativo.
+- Bacterias: Ausentes.
+- Leucocitos: Ausentes.
+- Cristales: Ausentes.
+- Cilindros: Ausentes.
+
+## Funcionalidades del módulo
+
+Permitir:
+
+- Registrar nuevos análisis.
+- Editar y eliminar registros.
+- Agregar nuevos tipos de estudios.
+- Adjuntar fotografías y documentos PDF.
+- Extraer resultados mediante inteligencia artificial u OCR.
+- Solicitar confirmación manual antes de guardar valores extraídos.
+- Registrar valores de referencia de cada laboratorio.
+- Comparar estudios por fecha.
+- Visualizar gráficas históricas.
+- Mostrar tendencias ascendentes y descendentes.
+- Agregar observaciones médicas.
+- Exportar resultados en PDF y CSV.
+
+Clasificar los indicadores como:
+
+- Dentro del rango.
+- Cercano al límite.
+- Elevado.
+- Bajo.
+- Requiere valoración médica.
+
+Diferenciar los valores de referencia del laboratorio de los criterios clínicos aplicables. Por ejemplo, una glucosa de 102.2 mg/dL en ayunas puede estar dentro del rango impreso por el laboratorio, pero corresponde a glucosa alterada en ayunas según criterios clínicos habituales.
+
+No diagnosticar enfermedades automáticamente.
+
+---
+
+# 6. MÓDULO DE INDICADORES PRIORITARIOS
+
+Crear una sección especial llamada **Valores que debo mejorar**.
+
+Precargar las siguientes tarjetas:
+
+## Antígeno prostático — PSA
+
+- Resultado: 5.70 ng/mL.
+- Prioridad: Valoración médica.
+- Recomendación: Acudir con un urólogo durante las próximas semanas.
+- Objetivo: Investigar la causa de la elevación.
+- No prometer que una dieta o suplemento puede normalizar este resultado.
+
+## Creatinina
+
+- Resultado: 1.40 mg/dL.
+- Estado: Ligeramente elevada.
+- Recomendaciones: Hidratación adecuada, evitar automedicación con antiinflamatorios, evitar suplementos de creatina y exceso de proteínas.
+- Seguimiento: Consulta médica y repetición de estudios según indicación.
+- Permitir registrar filtración glomerular estimada y relación albúmina/creatinina en orina.
+
+## GGT
+
+- Resultado: 59.2 U/L.
+- Estado: Ligeramente elevada.
+- Recomendaciones: Evitar alcohol, mejorar alimentación, realizar actividad física y reducir peso gradualmente.
+- Seguimiento: Consultar la necesidad de repetir el perfil hepático y realizar ultrasonido.
+
+## Glucosa en ayunas
+
+- Resultado: 102.2 mg/dL.
+- Objetivo orientativo: Menor de 100 mg/dL.
+- Recomendaciones: Reducir bebidas azucaradas, aumentar fibra, caminar y controlar el peso.
+
+## Colesterol
+
+- Resultado: 195 mg/dL.
+- Estado: Dentro del rango deseable, cercano al límite.
+- Recomendaciones: Mejorar alimentación y solicitar perfil de lípidos completo.
+
+## Triglicéridos
+
+- Resultado: 143 mg/dL.
+- Estado: Dentro del rango deseable, cercano al límite.
+- Recomendaciones: Reducir azúcares añadidos, alcohol y alimentos ultraprocesados.
+
+Cada tarjeta debe mostrar:
+
+- Último resultado.
+- Resultado anterior, cuando exista.
+- Valor de referencia.
+- Gráfica histórica.
+- Explicación sencilla.
+- Posibles causas, sin presentarlas como diagnósticos.
+- Recomendaciones.
+- Próxima fecha de revisión.
+- Observaciones del médico.
+
+---
+
+# 7. GUÍA INTELIGENTE DE ALIMENTOS
+
+Crear un catálogo visual de alimentos con buscador y filtros.
+
+Dividir los alimentos en tres categorías:
+
+- Verde: Recomendados habitualmente.
+- Amarillo: Consumir con moderación.
+- Rojo: Limitar o evitar según las recomendaciones personales.
+
+No presentar alimentos como absolutamente prohibidos salvo que exista una alergia o restricción médica confirmada.
+
+## Alimentos recomendados
+
+Precargar:
+
+- Avena.
+- Manzana.
+- Pera.
+- Papaya.
+- Plátano.
+- Nopales.
+- Brócoli.
+- Zanahoria.
+- Calabacitas.
+- Pepino.
+- Jitomate.
+- Espinacas.
+- Lechuga.
+- Pollo sin piel.
+- Pescado.
+- Atún en agua bajo en sodio.
+- Huevo.
+- Frijoles.
+- Lentejas.
+- Garbanzos.
+- Aguacate.
+- Almendras sin sal.
+- Yogur natural sin azúcar.
+- Tortillas de maíz.
+- Pan integral.
+- Arroz integral.
+- Aceite de oliva.
+- Agua natural.
+
+## Alimentos que conviene limitar
+
+- Refrescos azucarados.
+- Bebidas alcohólicas.
+- Jugos industrializados.
+- Pan dulce.
+- Galletas azucaradas.
+- Chorizo.
+- Longaniza.
+- Tocino.
+- Salchichas.
+- Carnitas en exceso.
+- Chicharrón.
+- Sopas instantáneas.
+- Papas fritas.
+- Comida rápida.
+- Exceso de sal.
+- Exceso de carne roja.
+
+Cada alimento debe contar con:
+
+- Imagen.
+- Nombre.
+- Clasificación.
+- Porción orientativa.
+- Beneficios nutricionales.
+- Motivo de la recomendación.
+- Advertencias.
+- Alternativas saludables.
+- Información nutricional aproximada.
+- Botón para agregar a favoritos.
+- Botón para indicar que no me gusta.
+- Botón para agregar al menú semanal.
+
+Agregar una función llamada **¿Puedo comer esto?**
+
+Permitir escribir el nombre de cualquier alimento, platillo o producto, e incluso subir una fotografía de su etiqueta nutricional.
+
+La inteligencia artificial deberá explicar:
+
+- Si es una opción adecuada habitualmente.
+- Qué cantidad podría ser razonable.
+- Qué aspectos conviene moderar.
+- Cómo se relaciona con mis objetivos de salud.
+- Qué alternativa puedo consumir.
+
+No inventar información nutricional cuando no pueda verificarse.
+
+---
+
+# 8. GENERADOR DE MENÚ SEMANAL INTELIGENTE
+
+Este será uno de los módulos principales.
+
+Crear un calendario de alimentación de lunes a domingo.
+
+Cada día debe incluir:
+
+- Desayuno.
+- Comida.
+- Cena.
+- Colación opcional.
+- Bebidas recomendadas.
+
+El menú debe estar diseñado para una persona que vive sola, no sabe cocinar y necesita preparaciones sencillas, económicas y rápidas.
+
+Priorizar alimentos disponibles en México.
+
+Utilizar ingredientes repetidos de manera inteligente para reducir gastos y desperdicios, sin hacer que todas las comidas sean iguales.
+
+## Menú inicial de ejemplo
+
+| Día | Desayuno | Comida | Cena |
+|---|---|---|---|
+| Lunes | Avena con manzana y canela | Pollo con verduras y arroz | Tostadas de atún con aguacate |
+| Martes | Huevos con nopales y tortillas | Pescado con ensalada | Sándwich integral de pollo |
+| Miércoles | Yogur con papaya y avena | Lentejas con verduras | Tostadas de frijoles con panela |
+| Jueves | Avena con plátano y canela | Tostadas de pollo con verduras | Huevos a la mexicana |
+| Viernes | Pan integral con aguacate y huevo | Pescado con verduras y arroz | Ensalada de garbanzos |
+| Sábado | Huevos con espinacas | Tacos de pollo con nopales | Quesadillas de panela |
+| Domingo | Yogur con manzana y avena | Pollo rostizado sin piel, frijoles y ensalada | Sándwich integral de panela |
+
+Las porciones deben ser ajustables y las estimaciones nutricionales deben identificarse como aproximadas.
+
+Evitar menús excesivamente restrictivos, dietas hiperproteicas y restricciones renales no indicadas por un profesional.
+
+## Funciones obligatorias
+
+- Generar un menú nuevo cada semana.
+- Generar menú manualmente cuando el usuario lo solicite.
+- Seleccionar semana actual, anterior o siguiente.
+- Cambiar un platillo individual.
+- Cambiar únicamente el desayuno, comida o cena.
+- Cambiar todos los alimentos de un día.
+- Regenerar toda la semana.
+- Bloquear platillos favoritos para conservarlos.
+- Copiar el menú de una semana anterior.
+- Marcar platillos como preparados.
+- Marcar platillos como consumidos.
+- Guardar menús favoritos.
+- Imprimir el menú.
+- Descargar el menú en PDF.
+
+## Sistema de sustitución de alimentos
+
+Agregar un botón visible llamado **Cambiar platillo**.
+
+Al presionarlo, mostrar al menos tres alternativas compatibles con los objetivos del usuario.
+
+Permitir seleccionar el motivo del cambio:
+
+- No me gusta.
+- No tengo los ingredientes.
+- Es demasiado complicado.
+- Es demasiado caro.
+- No tengo tiempo.
+- Prefiero otro alimento.
+
+Mostrar en cada alternativa:
+
+- Fotografía.
+- Tiempo de preparación.
+- Dificultad.
+- Ingredientes.
+- Porciones.
+- Costo estimado.
+- Información nutricional aproximada.
+
+Una vez seleccionado el nuevo platillo, actualizar automáticamente:
+
+- El menú semanal.
+- La receta correspondiente.
+- La lista de compras.
+- Las cantidades necesarias.
+- El presupuesto estimado.
+- El plan de preparación anticipada.
+
+No modificar los demás platillos sin autorización.
+
+Agregar filtros de recetas:
+
+- Sin cocinar.
+- Menos de 5 minutos.
+- Menos de 10 minutos.
+- Menos de 20 minutos.
+- Solo microondas.
+- Solo sartén.
+- Freidora de aire.
+- Económicas.
+- Principiantes.
+
+---
+
+# 9. RECETARIO Y PREPARACIÓN DE ALIMENTOS
+
+Todas las comidas del menú semanal deben tener obligatoriamente una receta completa.
+
+La aplicación debe asumir que el usuario no sabe cocinar.
+
+Cada receta deberá incluir:
+
+- Imagen del platillo terminado.
+- Número de porciones.
+- Tiempo de preparación.
+- Tiempo de cocción.
+- Dificultad.
+- Ingredientes con cantidades exactas.
+- Utensilios necesarios.
+- Información nutricional aproximada.
+- Instrucciones paso a paso.
+- Temperatura segura de cocción cuando corresponda.
+- Consejos de conservación.
+- Alternativas de ingredientes.
+- Costo estimado.
+
+Evitar instrucciones ambiguas como “cocinar hasta que esté listo”.
+
+Explicar claramente:
+
+- Cómo lavar los ingredientes.
+- Cómo cortarlos.
+- Cuánto aceite utilizar.
+- Cómo encender y ajustar el fuego.
+- Cuántos minutos cocinar.
+- Cuándo voltear los alimentos.
+- Cómo comprobar una cocción segura.
+- Cómo servirlos.
+- Cómo guardar los sobrantes.
+
+## Modo cocina
+
+Crear una función llamada **Comenzar preparación**.
+
+Mostrar las instrucciones de una en una, con texto grande y botones:
+
+- Paso anterior.
+- Siguiente paso.
+- Repetir instrucción.
+- Iniciar temporizador.
+- Pausar.
+- Finalizar receta.
+
+Agregar temporizadores con alertas sonoras y, cuando sea compatible, lectura de instrucciones por voz.
+
+Ejemplo:
+
+Paso 1: Retira una porción de pollo previamente descongelada en el refrigerador.
+
+Paso 2: Coloca una cucharadita de aceite en un sartén antiadherente.
+
+Paso 3: Calienta el sartén a fuego medio.
+
+Paso 4: Cocina el pollo por ambos lados hasta alcanzar una temperatura interna de 74 °C.
+
+La aplicación debe indicar las medidas de seguridad alimentaria necesarias.
+
+## Preparación anticipada semanal
+
+Generar automáticamente un plan para preparar alimentos dos veces por semana.
+
+Por ejemplo:
+
+- Domingo: Preparar porciones de pollo, arroz y verduras.
+- Miércoles: Preparar nuevas porciones para el resto de la semana.
+
+Indicar qué alimentos deben refrigerarse, cuáles deben congelarse y durante cuánto tiempo pueden conservarse de forma segura.
+
+---
+
+# 10. LISTA DE COMPRAS AUTOMÁTICA
+
+Generar automáticamente la lista de compras a partir del menú semanal.
+
+Agrupar los productos por:
+
+- Frutas.
+- Verduras.
+- Carnes y pescado.
+- Huevos.
+- Lácteos.
+- Cereales.
+- Legumbres.
+- Enlatados.
+- Condimentos.
+- Otros.
+
+Cada producto debe mostrar:
+
+- Nombre.
+- Cantidad necesaria.
+- Unidad de medida.
+- Cantidad disponible en casa.
+- Cantidad pendiente de comprar.
+- Precio estimado.
+- Casilla de comprado.
+
+Incluir:
+
+- Agregar productos manualmente.
+- Eliminar productos.
+- Modificar cantidades.
+- Marcar productos como comprados.
+- Registrar precios reales.
+- Calcular presupuesto total.
+- Comparar presupuesto estimado contra gasto real.
+- Compartir lista por WhatsApp.
+- Copiar lista.
+- Descargar en PDF.
+- Imprimir lista.
+
+Cuando se cambie un platillo, actualizar automáticamente las cantidades necesarias sin duplicar ingredientes.
+
+## Despensa personal
+
+Agregar un pequeño inventario de alimentos disponibles en casa.
+
+Permitir registrar:
+
+- Producto.
+- Cantidad.
+- Fecha de compra.
+- Fecha de caducidad.
+- Ubicación: Despensa, refrigerador o congelador.
+
+La aplicación debe priorizar ingredientes disponibles y descontarlos de la lista de compras.
+
+Mostrar alertas de alimentos próximos a caducar, sin asumir que una fecha estimada garantiza su seguridad.
+
+---
+
+# 11. CONTROL DE HIDRATACIÓN CON ALARMAS
+
+Crear un módulo visual e interactivo para controlar el consumo de agua.
+
+Mostrar:
+
+- Meta diaria configurable.
+- Agua consumida.
+- Agua restante.
+- Porcentaje completado.
+- Botella animada que se llena con cada registro.
+- Historial diario.
+- Promedio semanal.
+- Gráfica mensual.
+- Próximo recordatorio.
+
+Configurar inicialmente una meta orientativa de 1,500 a 2,000 ml diarios, ajustable según indicaciones médicas, actividad física y otros líquidos consumidos.
+
+Permitir aumentar gradualmente la meta.
+
+## Horario inicial de hidratación
+
+| Hora | Cantidad |
+|---|---:|
+| 7:00 a. m. | 300 ml |
+| 9:00 a. m. | 250 ml |
+| 11:00 a. m. | 250 ml |
+| 1:00 p. m. | 300 ml |
+| 3:00 p. m. | 250 ml |
+| 5:00 p. m. | 250 ml |
+| 7:00 p. m. | 250 ml |
+
+Total inicial programado: 1,850 ml.
+
+Todos los horarios y cantidades deben poder modificarse.
+
+## Registro rápido
+
+Agregar botones:
+
+- +100 ml.
+- +150 ml.
+- +250 ml.
+- +300 ml.
+- +500 ml.
+- Cantidad personalizada.
+
+Permitir corregir o eliminar registros.
+
+Registrar por separado agua natural y otras bebidas, considerando su aportación a la hidratación.
+
+## Alarmas inteligentes
+
+Implementar:
+
+- Notificaciones push.
+- Alertas sonoras cuando el sistema lo permita.
+- Recordatorios dentro de la aplicación.
+- Botón “Ya tomé agua”.
+- Botón “Recordar en 10 minutos”.
+- Botón “Recordar en 30 minutos”.
+- Botón “Omitir”.
+- Activar y desactivar alarmas.
+- Personalizar sonido cuando sea técnicamente posible.
+
+Evitar enviar recordatorios adicionales si el usuario ya alcanzó su objetivo.
+
+No recomendar compensar toda el agua pendiente mediante grandes cantidades de líquido en poco tiempo.
+
+## Horario nocturno
+
+Agregar una función llamada **Protección del descanso nocturno**.
+
+Permitir configurar:
+
+- Hora habitual de dormir.
+- Horario de última toma programada.
+- Tiempo previo al sueño para reducir líquidos.
+- Modo nocturno.
+- Horario de silencio de notificaciones.
+
+Configuración inicial sugerida:
+
+- Hora de dormir: 11:00 p. m.
+- Reducir el consumo de líquidos desde las 8:00 p. m.
+- Desactivar recordatorios de hidratación durante ese periodo.
+
+Distribuir automáticamente la meta de agua durante las horas anteriores.
+
+No impedir que el usuario tome agua si tiene sed o necesita medicamentos. No establecer una restricción absoluta de líquidos.
+
+Agregar un registro opcional de:
+
+- Veces que se levanta a orinar.
+- Hora de acostarse.
+- Hora de despertar.
+- Calidad del sueño.
+
+Mostrar tendencias semanales para identificar posibles relaciones entre los horarios de hidratación y el descanso, sin afirmar causalidad.
+
+---
+
+# 12. CONTROL DE PESO Y MEDIDAS
+
+Crear un módulo para registrar:
+
+- Peso.
+- Estatura.
+- IMC.
+- Circunferencia de cintura.
+- Fecha de medición.
+- Observaciones.
+
+Precargar:
+
+- Peso inicial: 84 kg.
+- Estatura: 165 cm.
+- Primera meta: 80 kg.
+- Segunda meta: 76 kg.
+
+Calcular automáticamente:
+
+- IMC.
+- Kilogramos perdidos.
+- Porcentaje de peso perdido.
+- Diferencia respecto a la meta.
+- Promedio semanal.
+- Tendencia mensual.
+
+Mostrar gráficas de evolución y comparaciones.
+
+Permitir establecer un día fijo de pesaje semanal.
+
+Evitar objetivos extremos, proyecciones garantizadas y mensajes negativos si el usuario aumenta de peso.
+
+---
+
+# 13. ACTIVIDAD FÍSICA
+
+Crear un plan progresivo para principiantes.
+
+| Semana | Actividad | Frecuencia |
+|---|---|---|
+| 1 | Caminar 15 minutos | 5 días |
+| 2 | Caminar 20 minutos | 5 días |
+| 3 | Caminar 25 minutos | 5 días |
+| 4 en adelante | Caminar 30 minutos | 5 días |
+
+Permitir modificar el plan según capacidad física e indicaciones médicas.
+
+Agregar:
+
+- Temporizador de caminata.
+- Registro manual.
+- Minutos realizados.
+- Distancia opcional.
+- Recordatorios.
+- Calendario de actividad.
+- Gráficas de progreso.
+- Días de descanso.
+
+Mostrar recomendaciones para realizar pausas activas durante la jornada laboral.
+
+---
+
+# 14. METAS Y HÁBITOS SALUDABLES
+
+Crear metas diarias, semanales, mensuales y trimestrales.
+
+## Metas iniciales
+
+- Mejorar la hidratación.
+- Reducir bebidas azucaradas.
+- Evitar alcohol mientras se estudia la GGT.
+- Disminuir alimentos ultraprocesados.
+- Reducir el consumo excesivo de sal.
+- Aumentar el consumo de verduras.
+- Caminar regularmente.
+- Alcanzar gradualmente los 80 kg.
+- Acudir con un urólogo.
+- Revisar la función renal.
+- Dar seguimiento a los análisis clínicos.
+
+## Registro diario de hábitos
+
+Agregar casillas para:
+
+- Cumplir mi objetivo de hidratación.
+- Consumir verduras.
+- Evitar refrescos azucarados.
+- Evitar alcohol.
+- Realizar actividad física.
+- Preparar alimentos saludables.
+- Dormir entre 7 y 9 horas.
+- Cumplir las recomendaciones médicas.
+
+Mostrar:
+
+- Porcentaje de cumplimiento.
+- Calendario mensual.
+- Historial semanal.
+- Comparación entre semanas.
+- Metas completadas.
+- Metas pendientes.
+
+Permitir crear, modificar, pausar y eliminar hábitos personalizados.
+
+---
+
+# 15. SEGUIMIENTO MÉDICO
+
+Crear un calendario de salud con citas, estudios pendientes y recomendaciones médicas.
+
+Precargar las siguientes sugerencias, dejando claro que las fechas definitivas deben confirmarse con un profesional.
+
+## Próximas semanas
+
+- Consulta con urólogo por PSA elevado.
+- Consulta médica para valorar función renal.
+
+## En 1 a 2 semanas, según indicación médica
+
+- Creatinina.
+- Urea.
+- Filtración glomerular estimada.
+- Relación albúmina/creatinina en orina.
+
+## En 4 a 8 semanas, según indicación médica
+
+- Perfil hepático.
+- Valorar repetición de PSA total.
+- Valorar PSA libre.
+
+## En aproximadamente 3 meses
+
+- Glucosa en ayunas.
+- Hemoglobina glucosilada.
+- Perfil de lípidos completo.
+- Evolución del peso.
+- Seguimiento renal según resultados previos.
+
+Permitir agregar:
+
+- Médico.
+- Especialidad.
+- Fecha y hora.
+- Dirección.
+- Teléfono.
+- Motivo de consulta.
+- Preguntas para el médico.
+- Diagnósticos confirmados por profesionales.
+- Medicamentos recetados.
+- Indicaciones.
+- Archivos adjuntos.
+
+Agregar recordatorios configurables antes de cada cita.
+
+Crear un botón llamado **Preparar mi consulta médica** que genere un resumen de los resultados, tendencias, síntomas registrados y preguntas pendientes.
+
+---
+
+# 16. ASISTENTE INTELIGENTE DE SALUD Y ALIMENTACIÓN
+
+Integrar un asistente mediante Gemini.
+
+El asistente debe utilizar el perfil, preferencias alimentarias, menú semanal, registros de hidratación, metas y resultados clínicos autorizados por el usuario.
+
+Agregar accesos rápidos:
+
+- ¿Qué puedo desayunar hoy?
+- ¿Qué puedo comer con lo que tengo en casa?
+- ¿Puedo consumir este alimento?
+- ¿Cómo preparo esta receta?
+- Quiero cambiar mi comida.
+- Genera un menú económico.
+- Genera un menú sin cocinar.
+- ¿Qué tengo pendiente hoy?
+- ¿Cómo voy con mis metas?
+- ¿Qué valores clínicos requieren seguimiento?
+- ¿Qué preguntas debo hacerle a mi médico?
+
+El asistente debe responder de manera sencilla, práctica y personalizada.
+
+No diagnosticar enfermedades.
+
+No prescribir medicamentos.
+
+No recomendar suspender tratamientos médicos.
+
+No garantizar la reducción de indicadores clínicos mediante alimentos.
+
+No inventar resultados de laboratorio, referencias ni información nutricional.
+
+Identificar claramente las estimaciones y las recomendaciones que necesitan confirmación médica.
+
+---
+
+# 17. INFORME SEMANAL AUTOMÁTICO
+
+Generar un resumen cada domingo o el día elegido por el usuario.
+
+Mostrar:
+
+- Hidratación promedio.
+- Cumplimiento del menú.
+- Actividad física.
+- Evolución del peso.
+- Hábitos completados.
+- Gasto en alimentación.
+- Alimentos desperdiciados, si se registraron.
+- Próximas citas médicas.
+- Estudios pendientes.
+- Metas alcanzadas.
+- Aspectos que se pueden mejorar.
+
+Agregar recomendaciones prácticas para la siguiente semana.
+
+Permitir generar el nuevo menú semanal desde el informe.
+
+Exportar el informe en PDF.
+
+---
+
+# 18. HISTORIAL Y REPORTES
+
+Crear reportes por:
+
+- Día.
+- Semana.
+- Mes.
+- Trimestre.
+- Año.
+- Periodo personalizado.
+
+Incluir gráficas de:
+
+- Peso.
+- IMC.
+- Hidratación.
+- Glucosa.
+- Creatinina.
+- GGT.
+- PSA.
+- Colesterol.
+- Triglicéridos.
+- Actividad física.
+- Cumplimiento de hábitos.
+- Gastos de alimentación.
+
+Permitir exportar un expediente resumido para compartir voluntariamente con el médico.
+
+---
+
+# 19. ALMACENAMIENTO Y SINCRONIZACIÓN
+
+Utilizar preferentemente:
+
+- React.
+- TypeScript.
+- Tailwind CSS.
+- Lucide Icons.
+- Recharts.
+- Firebase Authentication.
+- Cloud Firestore.
+- Firebase Cloud Messaging.
+- Cloud Functions o un backend seguro cuando sea necesario.
+- Gemini API mediante un backend seguro.
+
+Implementar inicio de sesión con Google y correo electrónico.
+
+La información debe sincronizarse automáticamente entre celular y computadora.
+
+Utilizar almacenamiento local únicamente como caché y para funciones sin conexión, no como único sistema de almacenamiento.
+
+Permitir:
+
+- Respaldo de información.
+- Exportación de datos.
+- Restauración de respaldo.
+- Eliminación de cuenta y datos.
+- Cierre de sesión.
+- Recuperación de acceso.
+
+---
+
+# 20. APLICACIÓN INSTALABLE PWA
+
+Convertir la aplicación en una Progressive Web App.
+
+Debe poder instalarse en:
+
+- Android.
+- iPhone, mediante los mecanismos compatibles.
+- Windows.
+- Computadoras de escritorio.
+
+Incluir:
+
+- Manifest.
+- Service Worker.
+- Iconos de instalación.
+- Pantalla de inicio.
+- Caché para funciones básicas.
+- Notificaciones push compatibles.
+- Sincronización al recuperar conexión.
+
+Para las alarmas de hidratación, implementar notificaciones push reales mediante un servicio de backend y programación de recordatorios.
+
+No depender únicamente de setTimeout o setInterval, ya que los navegadores pueden suspenderlos cuando la aplicación está cerrada.
+
+Mostrar el estado real de los permisos de notificaciones.
+
+Incluir un botón para probar una notificación.
+
+Explicar dentro de la aplicación cómo habilitar las notificaciones en Android, iPhone y Windows.
+
+Si un dispositivo no permite alarmas en segundo plano, mostrar claramente esa limitación y ofrecer recordatorios de calendario como alternativa.
+
+---
+
+# 21. PRIVACIDAD Y SEGURIDAD
+
+Debido a que la aplicación manejará información personal de salud:
+
+- Proteger los datos mediante autenticación.
+- Configurar reglas de seguridad de Firestore por usuario.
+- Impedir que otros usuarios accedan a expedientes ajenos.
+- Utilizar conexiones HTTPS.
+- No exponer claves privadas ni credenciales de Gemini en el frontend.
+- Solicitar autorización antes de enviar información clínica al asistente de IA.
+- Minimizar los datos personales enviados a servicios externos.
+- No almacenar información clínica en registros públicos del servidor.
+- Permitir eliminar documentos y resultados.
+- Mostrar una política de privacidad clara.
+- Ocultar detalles médicos sensibles en las notificaciones de pantalla bloqueada por defecto.
+
+---
+
+# 22. CONFIGURACIÓN GENERAL
+
+Permitir personalizar:
+
+- Nombre de usuario.
+- Datos personales.
+- Tema claro u oscuro.
+- Horarios de comida.
+- Horarios de sueño.
+- Meta de hidratación.
+- Horarios de alarmas.
+- Preferencias alimentarias.
+- Alimentos excluidos.
+- Presupuesto semanal.
+- Utensilios disponibles.
+- Tiempo máximo para cocinar.
+- Metas de peso.
+- Metas de actividad física.
+- Unidades de medida.
+- Recordatorios médicos.
+- Día de generación del menú semanal.
+- Día de compras.
+- Día de preparación anticipada.
+- Permisos de inteligencia artificial.
+
+---
+
+# 23. REQUISITOS FINALES DE DESARROLLO
+
+Desarrollar la aplicación completa con una arquitectura modular, mantenible y escalable.
+
+Todos los módulos deben estar conectados entre sí.
+
+Ejemplos de integración obligatoria:
+
+- Si cambio un platillo, actualizar la lista de compras.
+- Si excluyo un alimento, evitarlo en futuros menús.
+- Si registro mi peso, actualizar el IMC y las metas.
+- Si cambio mi hora de dormir, recalcular los recordatorios de hidratación.
+- Si registro agua, actualizar el Dashboard.
+- Si agrego un análisis, actualizar las gráficas.
+- Si registro una cita médica, crear su recordatorio.
+- Si modifico mi presupuesto, adaptar las sugerencias de alimentación.
+- Si agrego ingredientes a la despensa, descontarlos de las compras.
+
+Implementar validaciones, manejo de errores, estados de carga y confirmaciones antes de eliminar información.
+
+No crear botones decorativos sin funcionalidad.
+
+No utilizar datos ficticios como si fueran registros reales del usuario.
+
+Incluir un aviso discreto indicando que la aplicación es una herramienta de organización y bienestar, no un sustituto de la valoración médica.
+
+Verificar que todas las funciones operen correctamente tanto en computadora como en celular.
+
+Generar el código completo, los componentes, la estructura de base de datos, las reglas de seguridad, los servicios necesarios y las instrucciones de configuración y despliegue.
+
+El resultado final debe ser una aplicación personal de salud completa, profesional, intuitiva y realmente útil para el día a día.

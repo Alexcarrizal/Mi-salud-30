@@ -1,0 +1,328 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private personal health profile, dietary preferences, hydration schedule, sleep protection, and app settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "sex": { "type": "string", "enum": ["Masculino", "Femenino", "Otro"] },
+        "age": { "type": "number" },
+        "initialWeightKg": { "type": "number" },
+        "currentWeightKg": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "firstGoalWeightKg": { "type": "number" },
+        "secondGoalWeightKg": { "type": "number" },
+        "initialWaterIntake": { "type": "string", "maxLength": 100 },
+        "alcoholConsumption": { "type": "string", "maxLength": 80 },
+        "knownHypertension": { "type": "boolean" },
+        "familyHistoryProstateCancer": { "type": "boolean" },
+        "systemicMedications": { "type": "string", "maxLength": 400 },
+        "fastingLabs": { "type": "boolean" },
+        "nocturiaCount": { "type": "number" },
+        "livesAlone": { "type": "boolean" },
+        "cookingExperience": { "type": "string", "enum": ["Principiante", "Intermedio", "Avanzado"] },
+        "householdSize": { "type": "number" },
+        "country": { "type": "string", "maxLength": 80 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "allergies": { "type": "array" },
+        "dislikedFoods": { "type": "array" },
+        "favoriteFoods": { "type": "array" },
+        "medicalRestrictions": { "type": "array" },
+        "weeklyFoodBudgetMxn": { "type": "number" },
+        "workHours": { "type": "string", "maxLength": 80 },
+        "mealTimes": { "type": "object" },
+        "wakeTime": { "type": "string", "maxLength": 10 },
+        "sleepTime": { "type": "string", "maxLength": 10 },
+        "kitchenTools": { "type": "array" },
+        "appliances": { "type": "object" },
+        "activityLevel": { "type": "string", "maxLength": 80 },
+        "maxCookingMinutes": { "type": "number" },
+        "hydrationGoalMl": { "type": "number" },
+        "hydrationSchedule": { "type": "array" },
+        "nightProtection": { "type": "object" },
+        "weighInDay": { "type": "string", "maxLength": 20 },
+        "menuGenerationDay": { "type": "string", "maxLength": 20 },
+        "shoppingDay": { "type": "string", "maxLength": 20 },
+        "mealPrepDays": { "type": "array" },
+        "units": { "type": "string", "enum": ["metric", "imperial"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "aiClinicalConsent": { "type": "boolean" },
+        "hideSensitiveNotifications": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "activityPlanWeek": { "type": "number" },
+        "activityRestDays": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "age", "heightCm", "currentWeightKg", "createdAt", "updatedAt"]
+    },
+    "LabReport": {
+      "title": "LabReport",
+      "description": "Clinical laboratory study record with indicators, laboratory reference ranges, and physician notes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "labName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "fasting": { "type": "boolean" },
+        "indicators": { "type": "array" },
+        "medicalNotes": { "type": "string", "maxLength": 2000 },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "category", "indicators", "createdAt", "updatedAt"]
+    },
+    "HydrationLog": {
+      "title": "HydrationLog",
+      "description": "Individual fluid intake entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 10 },
+        "amountMl": { "type": "number" },
+        "drinkType": { "type": "string", "maxLength": 60 },
+        "hydrationFactor": { "type": "number" },
+        "effectiveMl": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "time", "amountMl", "drinkType", "effectiveMl", "createdAt", "updatedAt"]
+    },
+    "SleepLog": {
+      "title": "SleepLog",
+      "description": "Nightly rest and nocturia log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "nocturiaCount": { "type": "number" },
+        "bedTime": { "type": "string", "maxLength": 10 },
+        "wakeTime": { "type": "string", "maxLength": 10 },
+        "quality": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "nocturiaCount", "bedTime", "wakeTime", "quality", "createdAt", "updatedAt"]
+    },
+    "WeightLog": {
+      "title": "WeightLog",
+      "description": "Weight, BMI, and waist circumference measurement.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "weightKg": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "bmi": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "weightKg", "heightCm", "bmi", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Physical activity session log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "type": { "type": "string", "maxLength": 80 },
+        "minutes": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "type", "minutes", "createdAt", "updatedAt"]
+    },
+    "HabitItem": {
+      "title": "HabitItem",
+      "description": "Daily health habit tracker entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "paused": { "type": "boolean" },
+        "completedDates": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "paused", "completedDates", "createdAt", "updatedAt"]
+    },
+    "HealthGoal": {
+      "title": "HealthGoal",
+      "description": "Personal health goal across daily, weekly, monthly, or quarterly horizons.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "timeframe": { "type": "string", "enum": ["diaria", "semanal", "mensual", "trimestral"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "completed": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "timeframe", "category", "completed", "createdAt", "updatedAt"]
+    },
+    "MedicalAppointment": {
+      "title": "MedicalAppointment",
+      "description": "Medical consultation, lab follow-up suggestion, or clinical reminder.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["consulta", "estudio"] },
+        "windowLabel": { "type": "string", "maxLength": 100 },
+        "doctor": { "type": "string", "maxLength": 160 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "dateTime": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 260 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "questions": { "type": "array" },
+        "diagnosis": { "type": "string", "maxLength": 600 },
+        "medications": { "type": "string", "maxLength": 600 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "reminderMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["sugerido", "programado", "completado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "kind", "status", "createdAt", "updatedAt"]
+    },
+    "WeeklyMenu": {
+      "title": "WeeklyMenu",
+      "description": "Weekly meal plan from Monday to Sunday with recipes, lock state, and completion state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weekKey": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "label": { "type": "string", "maxLength": 100 },
+        "isFavorite": { "type": "boolean" },
+        "days": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "weekKey", "days", "createdAt", "updatedAt"]
+    },
+    "PantryItem": {
+      "title": "PantryItem",
+      "description": "Food inventory item stored at home.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "purchaseDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "enum": ["Despensa", "Refrigerador", "Congelador"] },
+        "wasted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "quantity", "unit", "location", "createdAt", "updatedAt"]
+    },
+    "ShoppingItem": {
+      "title": "ShoppingItem",
+      "description": "Shopping list manual entry or purchase/price override tied to a week.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weekKey": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "estimatedPrice": { "type": "number" },
+        "actualPrice": { "type": "number" },
+        "purchased": { "type": "boolean" },
+        "isManual": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "weekKey", "name", "category", "quantity", "unit", "purchased", "createdAt", "updatedAt"]
+    },
+    "DailyTaskState": {
+      "title": "DailyTaskState",
+      "description": "Completion checklist for daily health tasks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "completedIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "completedIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private health profile and settings owned exclusively by userId."
+    },
+    "/users/{userId}/labReports/{reportId}": {
+      "schema": { "$ref": "#/entities/LabReport" },
+      "description": "Clinical laboratory study records for userId."
+    },
+    "/users/{userId}/hydrationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HydrationLog" },
+      "description": "Fluid intake entries for userId."
+    },
+    "/users/{userId}/sleepLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SleepLog" },
+      "description": "Nightly rest and nocturia logs for userId."
+    },
+    "/users/{userId}/weightLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WeightLog" },
+      "description": "Weight and body measurements for userId."
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Physical activity logs for userId."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitItem" },
+      "description": "Daily habits tracked by userId."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/HealthGoal" },
+      "description": "Health goals tracked by userId."
+    },
+    "/users/{userId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/MedicalAppointment" },
+      "description": "Medical appointments and follow-up studies for userId."
+    },
+    "/users/{userId}/weeklyMenus/{weekId}": {
+      "schema": { "$ref": "#/entities/WeeklyMenu" },
+      "description": "Weekly meal plans for userId."
+    },
+    "/users/{userId}/pantry/{itemId}": {
+      "schema": { "$ref": "#/entities/PantryItem" },
+      "description": "Home pantry inventory for userId."
+    },
+    "/users/{userId}/shoppingItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Shopping list manual items and purchase overrides for userId."
+    },
+    "/users/{userId}/dailyTasks/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyTaskState" },
+      "description": "Completed daily checklist tasks for userId."
+    }
+  }
+}

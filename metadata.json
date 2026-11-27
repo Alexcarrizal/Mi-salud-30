@@ -1,0 +1,6 @@
+{
+  "name": "Mi Salud 360 — Asistente Personal de Salud",
+  "description": "Asistente personal de salud, nutrición, hidratación, control de peso y expediente clínico con inteligencia artificial y sincronización en la nube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1087 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  User,
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile as fbUpdateProfile,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  ActivityLog,
+  DailyTaskState,
+  HabitItem,
+  HealthGoal,
+  HydrationLog,
+  LabReport,
+  MedicalAppointment,
+  PantryItem,
+  ShoppingItem,
+  SleepLog,
+  UserProfile,
+  WeeklyMenu,
+  WeightLog,
+} from '../types/health';
+import {
+  buildHydrationScheduleForSleep,
+  createInitialAppointments,
+  createInitialGoals,
+  createInitialHabits,
+  createInitialLabReports,
+  createInitialPantry,
+  createInitialUserProfile,
+  createInitialWeightLog,
+  INITIAL_WEEKLY_MENU_DAYS,
+} from '../data/initialClinicalData';
+import { calculateBMI, formatWeekLabel, getISOWeekKey, getTodayKey, makeSafeId } from '../lib/healthUtils';
+
+interface HealthContextValue {
+  user: User | null;
+  authLoading: boolean;
+  dataLoading: boolean;
+  needsEmailVerification: boolean;
+  profile: UserProfile | null;
+  labReports: LabReport[];
+  hydrationLogs: HydrationLog[];
+  sleepLogs: SleepLog[];
+  weightLogs: WeightLog[];
+  activityLogs: ActivityLog[];
+  habits: HabitItem[];
+  goals: HealthGoal[];
+  appointments: MedicalAppointment[];
+  weeklyMenus: WeeklyMenu[];
+  pantry: PantryItem[];
+  shoppingItems: ShoppingItem[];
+  dailyTasks: DailyTaskState[];
+  // Auth
+  loginWithGoogle: () => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerification: () => Promise<void>;
+  checkVerificationStatus: () => Promise<boolean>;
+  logout: () => Promise<void>;
+  deleteAccountAndAllData: () => Promise<void>;
+  // Mutations
+  saveProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  addLabReport: (report: Omit<LabReport, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateLabReport: (id: string, patch: Partial<LabReport>) => Promise<void>;
+  deleteLabReport: (id: string) => Promise<void>;
+  addHydrationLog: (entry: Omit<HydrationLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteHydrationLog: (id: string) => Promise<void>;
+  addSleepLog: (entry: Omit<SleepLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteSleepLog: (id: string) => Promise<void>;
+  addWeightLog: (entry: Omit<WeightLog, 'id' | 'userId' | 'bmi' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteWeightLog: (id: string) => Promise<void>;
+  addActivityLog: (entry: Omit<ActivityLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteActivityLog: (id: string) => Promise<void>;
+  toggleHabitDate: (habitId: string, dateKey: string) => Promise<void>;
+  saveHabit: (habit: Partial<HabitItem> & { title: string; category: string }, id?: string) => Promise<void>;
+  deleteHabit: (id: string) => Promise<void>;
+  toggleGoal: (goalId: string) => Promise<void>;
+  saveGoal: (goal: Omit<HealthGoal, 'id' | 'userId' | 'createdAt' | 'updatedAt'>, id?: string) => Promise<void>;
+  deleteGoal: (id: string) => Promise<void>;
+  saveAppointment: (appt: Omit<MedicalAppointment, 'id' | 'userId' | 'createdAt' | 'updatedAt'>, id?: string) => Promise<void>;
+  deleteAppointment: (id: string) => Promise<void>;
+  saveWeeklyMenu: (menu: Omit<WeeklyMenu, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  savePantryItem: (item: Omit<PantryItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>, id?: string) => Promise<void>;
+  deletePantryItem: (id: string) => Promise<void>;
+  saveShoppingItem: (item: Omit<ShoppingItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>, id?: string) => Promise<void>;
+  deleteShoppingItem: (id: string) => Promise<void>;
+  toggleDailyTask: (dateKey: string, taskId: string) => Promise<void>;
+  exportBackupJson: () => string;
+  restoreBackupJson: (jsonStr: string) => Promise<void>;
+}
+
+const HealthContext = createContext<HealthContextValue | null>(null);
+
+const CACHE_PREFIX = 'misalud360_cache_v1_';
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [labReports, setLabReports] = useState<LabReport[]>([]);
+  const [hydrationLogs, setHydrationLogs] = useState<HydrationLog[]>([]);
+  const [sleepLogs, setSleepLogs] = useState<SleepLog[]>([]);
+  const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [habits, setHabits] = useState<HabitItem[]>([]);
+  const [goals, setGoals] = useState<HealthGoal[]>([]);
+  const [appointments, setAppointments] = useState<MedicalAppointment[]>([]);
+  const [weeklyMenus, setWeeklyMenus] = useState<WeeklyMenu[]>([]);
+  const [pantry, setPantry] = useState<PantryItem[]>([]);
+  const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
+  const [dailyTasks, setDailyTasks] = useState<DailyTaskState[]>([]);
+
+  const needsEmailVerification = Boolean(user && !user.emailVerified);
+
+  // Sync theme class on <html>
+  useEffect(() => {
+    const theme = profile?.theme || localStorage.getItem('misalud360_theme') || 'light';
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem('misalud360_theme', theme);
+  }, [profile?.theme]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setUser(fbUser);
+      setAuthLoading(false);
+      if (!fbUser) {
+        setProfile(null);
+        setLabReports([]);
+        setHydrationLogs([]);
+        setSleepLogs([]);
+        setWeightLogs([]);
+        setActivityLogs([]);
+        setHabits([]);
+        setGoals([]);
+        setAppointments([]);
+        setWeeklyMenus([]);
+        setPantry([]);
+        setShoppingItems([]);
+        setDailyTasks([]);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Seed initial user profile & clinical dataset on first verified login
+  const ensureUserInitialized = useCallback(async (fbUser: User) => {
+    const userRef = doc(db, 'users', fbUser.uid);
+    try {
+      const snap = await getDoc(userRef);
+      if (snap.exists()) return;
+
+      const initialProfile = createInitialUserProfile(
+        fbUser.uid,
+        fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuario',
+        fbUser.email || ''
+      );
+
+      await setDoc(userRef, {
+        ...stripUndefined(initialProfile as unknown as Record<string, unknown>),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const batch = writeBatch(db);
+      const labs = createInitialLabReports(fbUser.uid);
+      for (const lab of labs) {
+        const { id, ...rest } = lab;
+        batch.set(doc(db, 'users', fbUser.uid, 'labReports', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const wLog = createInitialWeightLog(fbUser.uid);
+      {
+        const { id, ...rest } = wLog;
+        batch.set(doc(db, 'users', fbUser.uid, 'weightLogs', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const weekKey = getISOWeekKey();
+      batch.set(doc(db, 'users', fbUser.uid, 'weeklyMenus', weekKey), {
+        userId: fbUser.uid,
+        weekKey,
+        label: formatWeekLabel(weekKey),
+        isFavorite: true,
+        days: INITIAL_WEEKLY_MENU_DAYS,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      for (const g of createInitialGoals(fbUser.uid)) {
+        const { id, ...rest } = g;
+        batch.set(doc(db, 'users', fbUser.uid, 'goals', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const h of createInitialHabits(fbUser.uid)) {
+        const { id, ...rest } = h;
+        batch.set(doc(db, 'users', fbUser.uid, 'habits', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const a of createInitialAppointments(fbUser.uid)) {
+        const { id, ...rest } = a;
+        batch.set(doc(db, 'users', fbUser.uid, 'appointments', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      for (const p of createInitialPantry(fbUser.uid)) {
+        const { id, ...rest } = p;
+        batch.set(doc(db, 'users', fbUser.uid, 'pantry', id), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+  }, []);
+
+  // Load offline cache & attach Firestore real-time listeners once authenticated & verified
+  useEffect(() => {
+    if (!user || !user.emailVerified) return;
+
+    // Hydrate from local offline cache immediately while Firestore syncs
+    try {
+      const cached = localStorage.getItem(`${CACHE_PREFIX}${user.uid}`);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed.profile) setProfile(parsed.profile);
+        if (parsed.labReports) setLabReports(parsed.labReports);
+        if (parsed.hydrationLogs) setHydrationLogs(parsed.hydrationLogs);
+        if (parsed.sleepLogs) setSleepLogs(parsed.sleepLogs);
+        if (parsed.weightLogs) setWeightLogs(parsed.weightLogs);
+        if (parsed.activityLogs) setActivityLogs(parsed.activityLogs);
+        if (parsed.habits) setHabits(parsed.habits);
+        if (parsed.goals) setGoals(parsed.goals);
+        if (parsed.appointments) setAppointments(parsed.appointments);
+        if (parsed.weeklyMenus) setWeeklyMenus(parsed.weeklyMenus);
+        if (parsed.pantry) setPantry(parsed.pantry);
+        if (parsed.shoppingItems) setShoppingItems(parsed.shoppingItems);
+        if (parsed.dailyTasks) setDailyTasks(parsed.dailyTasks);
+      }
+    } catch {
+      // ignore corrupt cache
+    }
+
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+    setDataLoading(true);
+
+    ensureUserInitialized(user)
+      .then(() => {
+        if (cancelled) return;
+        const uid = user.uid;
+
+        const userDocPath = `users/${uid}`;
+        unsubs.push(
+          onSnapshot(
+            doc(db, 'users', uid),
+            (snap) => {
+              if (snap.exists()) {
+                setProfile(snap.data() as UserProfile);
+              }
+              setDataLoading(false);
+            },
+            (err) => handleFirestoreError(err, OperationType.GET, userDocPath)
+          )
+        );
+
+        const listenSub = <T extends { id: string }>(
+          sub: string,
+          setter: React.Dispatch<React.SetStateAction<T[]>>
+        ) => {
+          const path = `users/${uid}/${sub}`;
+          const q = query(collection(db, 'users', uid, sub), where('userId', '==', uid));
+          unsubs.push(
+            onSnapshot(
+              q,
+              (snap) => {
+                const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+                setter(items);
+              },
+              (err) => handleFirestoreError(err, OperationType.LIST, path)
+            )
+          );
+        };
+
+        listenSub<LabReport>('labReports', setLabReports);
+        listenSub<HydrationLog>('hydrationLogs', setHydrationLogs);
+        listenSub<SleepLog>('sleepLogs', setSleepLogs);
+        listenSub<WeightLog>('weightLogs', setWeightLogs);
+        listenSub<ActivityLog>('activityLogs', setActivityLogs);
+        listenSub<HabitItem>('habits', setHabits);
+        listenSub<HealthGoal>('goals', setGoals);
+        listenSub<MedicalAppointment>('appointments', setAppointments);
+        listenSub<WeeklyMenu>('weeklyMenus', setWeeklyMenus);
+        listenSub<PantryItem>('pantry', setPantry);
+        listenSub<ShoppingItem>('shoppingItems', setShoppingItems);
+        listenSub<DailyTaskState>('dailyTasks', setDailyTasks);
+      })
+      .catch(() => {
+        setDataLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [user, ensureUserInitialized]);
+
+  // Persist offline read cache whenever synced state updates
+  useEffect(() => {
+    if (!user || !profile) return;
+    try {
+      const payload = {
+        profile,
+        labReports,
+        hydrationLogs,
+        sleepLogs,
+        weightLogs,
+        activityLogs,
+        habits,
+        goals,
+        appointments,
+        weeklyMenus,
+        pantry,
+        shoppingItems,
+        dailyTasks,
+      };
+      localStorage.setItem(`${CACHE_PREFIX}${user.uid}`, JSON.stringify(payload));
+    } catch {
+      // quota exceeded, ignore
+    }
+  }, [
+    user,
+    profile,
+    labReports,
+    hydrationLogs,
+    sleepLogs,
+    weightLogs,
+    activityLogs,
+    habits,
+    goals,
+    appointments,
+    weeklyMenus,
+    pantry,
+    shoppingItems,
+    dailyTasks,
+  ]);
+
+  // === AUTH ACTIONS ===
+  const loginWithGoogle = async () => {
+    await signInWithPopup(auth, googleProvider);
+  };
+
+  const loginWithEmail = async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  };
+
+  const registerWithEmail = async (name: string, email: string, password: string) => {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    if (name.trim()) {
+      await fbUpdateProfile(cred.user, { displayName: name.trim() });
+    }
+    await sendEmailVerification(cred.user);
+  };
+
+  const resetPassword = async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
+  const resendVerification = async () => {
+    if (auth.currentUser) {
+      await sendEmailVerification(auth.currentUser);
+    }
+  };
+
+  const checkVerificationStatus = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    await reload(auth.currentUser);
+    setUser(auth.currentUser ? ({ ...auth.currentUser } as User) : null);
+    return Boolean(auth.currentUser?.emailVerified);
+  };
+
+  const logout = async () => {
+    await signOut(auth);
+  };
+
+  const deleteAccountAndAllData = async () => {
+    if (!user) return;
+    const uid = user.uid;
+    const subcollections = [
+      'labReports',
+      'hydrationLogs',
+      'sleepLogs',
+      'weightLogs',
+      'activityLogs',
+      'habits',
+      'goals',
+      'appointments',
+      'weeklyMenus',
+      'pantry',
+      'shoppingItems',
+      'dailyTasks',
+    ];
+    try {
+      for (const sub of subcollections) {
+        const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        if (!snap.empty) await batch.commit();
+      }
+      await deleteDoc(doc(db, 'users', uid));
+      localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
+      await deleteUser(user);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    }
+  };
+
+  // === MUTATIONS ===
+  const saveProfile = async (patch: Partial<UserProfile>) => {
+    if (!user || !profile) return;
+    const nextPatch = { ...patch };
+    // Auto-recalculate hydration reminders if sleepTime, wakeTime, or nightProtection changes
+    if (
+      patch.sleepTime !== undefined ||
+      patch.wakeTime !== undefined ||
+      patch.nightProtection !== undefined ||
+      patch.hydrationGoalMl !== undefined
+    ) {
+      const wake = patch.wakeTime ?? profile.wakeTime;
+      const sleep = patch.sleepTime ?? patch.nightProtection?.sleepTime ?? profile.sleepTime;
+      const reduceH = patch.nightProtection?.reduceBeforeHours ?? profile.nightProtection.reduceBeforeHours;
+      const goal = patch.hydrationGoalMl ?? profile.hydrationGoalMl;
+
+      if (!patch.hydrationSchedule) {
+        nextPatch.hydrationSchedule = buildHydrationScheduleForSleep(wake, sleep, reduceH, goal);
+      }
+      if (!patch.nightProtection) {
+        const [sh, sm] = sleep.split(':').map(Number);
+        const quietStartHour = (((sh || 23) - reduceH + 24) % 24);
+        const sched = nextPatch.hydrationSchedule ?? profile.hydrationSchedule;
+        nextPatch.nightProtection = {
+          ...profile.nightProtection,
+          sleepTime: sleep,
+          quietStart: `${String(quietStartHour).padStart(2, '0')}:${String(sm || 0).padStart(2, '0')}`,
+          quietEnd: wake,
+          lastIntakeTime: sched[sched.length - 1]?.time || '19:00',
+        };
+      }
+    }
+
+    const path = `users/${user.uid}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        ...stripUndefined(nextPatch as unknown as Record<string, unknown>),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const addLabReport = async (report: Omit<LabReport, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => {
+    if (!user) return;
+    const id = makeSafeId('lab');
+    const path = `users/${user.uid}/labReports/${id}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'labReports', id), {
+        ...stripUndefined(report as unknown as Record<string, unknown>),
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const updateLabReport = async (id: string, patch: Partial<LabReport>) => {
+    if (!user) return;
+    const path = `users/${user.uid}/labReports/${id}`;
+    const { id: _i, userId: _u, createdAt: _c, ...rest } = patch;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'labReports', id), {
+        ...stripUndefined(rest as unknown as Record<string, unknown>),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const deleteLabReport = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/labReports/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'labReports', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const addHydrationLog = async (entry: Omit<HydrationLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => {
+    if (!user) return;
+    const id = makeSafeId('hyd');
+    const path = `users/${user.uid}/hydrationLogs/${id}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'hydrationLogs', id), {
+        ...stripUndefined(entry as unknown as Record<string, unknown>),
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const deleteHydrationLog = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/hydrationLogs/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'hydrationLogs', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const addSleepLog = async (entry: Omit<SleepLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => {
+    if (!user) return;
+    const id = makeSafeId('slp');
+    const path = `users/${user.uid}/sleepLogs/${id}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'sleepLogs', id), {
+        ...stripUndefined(entry as unknown as Record<string, unknown>),
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const deleteSleepLog = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/sleepLogs/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'sleepLogs', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const addWeightLog = async (entry: Omit<WeightLog, 'id' | 'userId' | 'bmi' | 'createdAt' | 'updatedAt'>) => {
+    if (!user || !profile) return;
+    const id = makeSafeId('wgt');
+    const bmi = calculateBMI(entry.weightKg, entry.heightCm || profile.heightCm);
+    const path = `users/${user.uid}/weightLogs/${id}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'weightLogs', id), {
+        ...stripUndefined(entry as unknown as Record<string, unknown>),
+        heightCm: entry.heightCm || profile.heightCm,
+        bmi,
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'users', user.uid), {
+        currentWeightKg: entry.weightKg,
+        heightCm: entry.heightCm || profile.heightCm,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const deleteWeightLog = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/weightLogs/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'weightLogs', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const addActivityLog = async (entry: Omit<ActivityLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => {
+    if (!user) return;
+    const id = makeSafeId('act');
+    const path = `users/${user.uid}/activityLogs/${id}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'activityLogs', id), {
+        ...stripUndefined(entry as unknown as Record<string, unknown>),
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const deleteActivityLog = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/activityLogs/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'activityLogs', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const toggleHabitDate = async (habitId: string, dateKey: string) => {
+    if (!user) return;
+    const habit = habits.find((h) => h.id === habitId);
+    if (!habit) return;
+    const exists = habit.completedDates.includes(dateKey);
+    const nextDates = exists
+      ? habit.completedDates.filter((d) => d !== dateKey)
+      : [...habit.completedDates, dateKey].slice(-365);
+    const path = `users/${user.uid}/habits/${habitId}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'habits', habitId), {
+        completedDates: nextDates,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const saveHabit = async (habit: Partial<HabitItem> & { title: string; category: string }, id?: string) => {
+    if (!user) return;
+    const docId = id || makeSafeId('hab');
+    const path = `users/${user.uid}/habits/${docId}`;
+    try {
+      if (id) {
+        const { id: _i, userId: _u, createdAt: _c, ...rest } = habit;
+        await updateDoc(doc(db, 'users', user.uid, 'habits', docId), {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'habits', docId), {
+          userId: user.uid,
+          title: habit.title,
+          category: habit.category,
+          paused: habit.paused ?? false,
+          completedDates: habit.completedDates ?? [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const deleteHabit = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/habits/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'habits', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const toggleGoal = async (goalId: string) => {
+    if (!user) return;
+    const g = goals.find((item) => item.id === goalId);
+    if (!g) return;
+    const path = `users/${user.uid}/goals/${goalId}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'goals', goalId), {
+        completed: !g.completed,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const saveGoal = async (goal: Omit<HealthGoal, 'id' | 'userId' | 'createdAt' | 'updatedAt'>, id?: string) => {
+    if (!user) return;
+    const docId = id || makeSafeId('goal');
+    const path = `users/${user.uid}/goals/${docId}`;
+    try {
+      if (id) {
+        await updateDoc(doc(db, 'users', user.uid, 'goals', docId), {
+          ...stripUndefined(goal as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'goals', docId), {
+          ...stripUndefined(goal as unknown as Record<string, unknown>),
+          userId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const deleteGoal = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/goals/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'goals', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const saveAppointment = async (
+    appt: Omit<MedicalAppointment, 'id' | 'userId' | 'createdAt' | 'updatedAt'>,
+    id?: string
+  ) => {
+    if (!user) return;
+    const docId = id || makeSafeId('appt');
+    const path = `users/${user.uid}/appointments/${docId}`;
+    try {
+      if (id) {
+        await updateDoc(doc(db, 'users', user.uid, 'appointments', docId), {
+          ...stripUndefined(appt as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'appointments', docId), {
+          ...stripUndefined(appt as unknown as Record<string, unknown>),
+          userId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const deleteAppointment = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/appointments/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'appointments', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const saveWeeklyMenu = async (menu: Omit<WeeklyMenu, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => {
+    if (!user) return;
+    const docId = menu.weekKey.replace(/[^a-zA-Z0-9_-]/g, '');
+    const path = `users/${user.uid}/weeklyMenus/${docId}`;
+    const existing = weeklyMenus.find((m) => m.id === docId || m.weekKey === menu.weekKey);
+    try {
+      if (existing) {
+        await updateDoc(doc(db, 'users', user.uid, 'weeklyMenus', docId), {
+          days: menu.days,
+          label: menu.label,
+          isFavorite: menu.isFavorite,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'weeklyMenus', docId), {
+          ...stripUndefined(menu as unknown as Record<string, unknown>),
+          userId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, existing ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const savePantryItem = async (
+    item: Omit<PantryItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>,
+    id?: string
+  ) => {
+    if (!user) return;
+    const docId = id || makeSafeId('pan');
+    const path = `users/${user.uid}/pantry/${docId}`;
+    try {
+      if (id) {
+        await updateDoc(doc(db, 'users', user.uid, 'pantry', docId), {
+          ...stripUndefined(item as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'pantry', docId), {
+          ...stripUndefined(item as unknown as Record<string, unknown>),
+          userId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const deletePantryItem = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/pantry/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'pantry', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const saveShoppingItem = async (
+    item: Omit<ShoppingItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>,
+    id?: string
+  ) => {
+    if (!user) return;
+    const docId = id || makeSafeId('shop');
+    const path = `users/${user.uid}/shoppingItems/${docId}`;
+    try {
+      if (id) {
+        await updateDoc(doc(db, 'users', user.uid, 'shoppingItems', docId), {
+          ...stripUndefined(item as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'shoppingItems', docId), {
+          ...stripUndefined(item as unknown as Record<string, unknown>),
+          userId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const deleteShoppingItem = async (id: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/shoppingItems/${id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'shoppingItems', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const toggleDailyTask = async (dateKey: string, taskId: string) => {
+    if (!user) return;
+    const safeKey = dateKey || getTodayKey();
+    const existing = dailyTasks.find((t) => t.id === safeKey || t.dateKey === safeKey);
+    const currentIds = existing?.completedIds || [];
+    const nextIds = currentIds.includes(taskId)
+      ? currentIds.filter((i) => i !== taskId)
+      : [...currentIds, taskId];
+    const path = `users/${user.uid}/dailyTasks/${safeKey}`;
+    try {
+      if (existing) {
+        await updateDoc(doc(db, 'users', user.uid, 'dailyTasks', safeKey), {
+          completedIds: nextIds,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'users', user.uid, 'dailyTasks', safeKey), {
+          userId: user.uid,
+          dateKey: safeKey,
+          completedIds: nextIds,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, existing ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  };
+
+  const exportBackupJson = () => {
+    return JSON.stringify(
+      {
+        app: 'Mi Salud 360',
+        exportedAt: new Date().toISOString(),
+        profile,
+        labReports,
+        hydrationLogs,
+        sleepLogs,
+        weightLogs,
+        activityLogs,
+        habits,
+        goals,
+        appointments,
+        weeklyMenus,
+        pantry,
+        shoppingItems,
+        dailyTasks,
+      },
+      null,
+      2
+    );
+  };
+
+  const restoreBackupJson = async (jsonStr: string) => {
+    if (!user) return;
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || typeof parsed !== 'object') throw new Error('Archivo de respaldo inválido.');
+    const uid = user.uid;
+
+    if (parsed.profile) {
+      const { userId: _u, createdAt: _c, updatedAt: _up, ...rest } = parsed.profile;
+      await saveProfile(rest);
+    }
+
+    const restoreList = async (sub: string, items: Array<Record<string, unknown>> | undefined) => {
+      if (!Array.isArray(items)) return;
+      for (const item of items.slice(0, 200)) {
+        const docId = typeof item.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(item.id) ? item.id : makeSafeId(sub.slice(0, 3));
+        const { id: _i, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = item;
+        await setDoc(doc(db, 'users', uid, sub, docId), {
+          ...stripUndefined(rest),
+          userId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    };
+
+    await restoreList('labReports', parsed.labReports);
+    await restoreList('hydrationLogs', parsed.hydrationLogs);
+    await restoreList('sleepLogs', parsed.sleepLogs);
+    await restoreList('weightLogs', parsed.weightLogs);
+    await restoreList('activityLogs', parsed.activityLogs);
+    await restoreList('habits', parsed.habits);
+    await restoreList('goals', parsed.goals);
+    await restoreList('appointments', parsed.appointments);
+    await restoreList('weeklyMenus', parsed.weeklyMenus);
+    await restoreList('pantry', parsed.pantry);
+    await restoreList('shoppingItems', parsed.shoppingItems);
+  };
+
+  const value = useMemo<HealthContextValue>(
+    () => ({
+      user,
+      authLoading,
+      dataLoading,
+      needsEmailVerification,
+      profile,
+      labReports,
+      hydrationLogs,
+      sleepLogs,
+      weightLogs,
+      activityLogs,
+      habits,
+      goals,
+      appointments,
+      weeklyMenus,
+      pantry,
+      shoppingItems,
+      dailyTasks,
+      loginWithGoogle,
+      loginWithEmail,
+      registerWithEmail,
+      resetPassword,
+      resendVerification,
+      checkVerificationStatus,
+      logout,
+      deleteAccountAndAllData,
+      saveProfile,
+      addLabReport,
+      updateLabReport,
+      deleteLabReport,
+      addHydrationLog,
+      deleteHydrationLog,
+      addSleepLog,
+      deleteSleepLog,
+      addWeightLog,
+      deleteWeightLog,
+      addActivityLog,
+      deleteActivityLog,
+      toggleHabitDate,
+      saveHabit,
+      deleteHabit,
+      toggleGoal,
+      saveGoal,
+      deleteGoal,
+      saveAppointment,
+      deleteAppointment,
+      saveWeeklyMenu,
+      savePantryItem,
+      deletePantryItem,
+      saveShoppingItem,
+      deleteShoppingItem,
+      toggleDailyTask,
+      exportBackupJson,
+      restoreBackupJson,
+    }),
+    [
+      user,
+      authLoading,
+      dataLoading,
+      needsEmailVerification,
+      profile,
+      labReports,
+      hydrationLogs,
+      sleepLogs,
+      weightLogs,
+      activityLogs,
+      habits,
+      goals,
+      appointments,
+      weeklyMenus,
+      pantry,
+      shoppingItems,
+      dailyTasks,
+    ]
+  );
+
+  return <HealthContext.Provider value={value}>{children}</HealthContext.Provider>;
+};
+
+export function useHealth(): HealthContextValue {
+  const ctx = useContext(HealthContext);
+  if (!ctx) throw new Error('useHealth debe utilizarse dentro de HealthProvider');
+  return ctx;
+}
