@@ -148,7 +148,7 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return deepCleanValue(obj) as Record<string, unknown>;
 }
 
-const MAX_BATCH_OPS = 8;
+const MAX_BATCH_OPS = 5;
 
 async function commitChunkedSets(
   entries: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>
@@ -161,6 +161,18 @@ async function commitChunkedSets(
     }
     await batch.commit();
   }
+}
+
+function formatFirestoreInitError(err: unknown): string {
+  const rec = err as { step?: string; code?: string; message?: string } | null;
+  const step = rec?.step ? ` [${rec.step}]` : '';
+  const code = rec?.code || '';
+  const msg = rec?.message || String(err || '');
+  if (code === 'resource-exhausted' || msg.toLowerCase().includes('quota')) {
+    return 'Se alcanzó el límite diario gratuito de Firebase Firestore. El cupo se restablece mañana.';
+  }
+  const detail = code || (msg ? msg.slice(0, 90) : 'error-desconocido');
+  return `No se pudieron sincronizar tus datos iniciales en la nube${step} (${detail}). Puedes seguir usando la app o reintentar.`;
 }
 
 export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -226,11 +238,24 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSyncNonce((n) => n + 1);
   }, []);
 
-  // Seed initial user profile & clinical dataset on first verified login (chunked <= 8 writes/batch for Firestore rules limits)
+  // Seed initial user profile & clinical dataset on first verified login (per-collection idempotent chunks <= 5 writes)
   const ensureUserInitialized = useCallback(async (fbUser: User) => {
     const userRef = doc(db, 'users', fbUser.uid);
     const uid = fbUser.uid;
-    const snap = await getDoc(userRef);
+
+    const runStep = async <T,>(step: string, fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err: unknown) {
+        const enriched = err && typeof err === 'object' ? (err as Record<string, unknown>) : { message: String(err) };
+        throw Object.assign(new Error(String(enriched.message || err)), {
+          code: enriched.code,
+          step,
+        });
+      }
+    };
+
+    const snap = await runStep('leer-perfil', () => getDoc(userRef));
     const isNewUser = !snap.exists();
 
     if (isNewUser) {
@@ -240,117 +265,134 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (fbUser.email || '').slice(0, 200)
       );
 
-      await setDoc(userRef, {
-        ...stripUndefined(initialProfile as unknown as Record<string, unknown>),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await runStep('crear-perfil', () =>
+        setDoc(userRef, {
+          ...stripUndefined(initialProfile as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
 
-    // Check if subcollections need initial seeding (either brand-new user or recovery from an interrupted first seed)
-    let needsSubcollectionSeed = isNewUser;
+    const seedSubIfEmpty = async (
+      sub: string,
+      buildEntries: () => Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>
+    ) => {
+      if (!isNewUser) {
+        const existingSnap = await runStep(`revisar-${sub}`, () =>
+          getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid), limit(1)))
+        );
+        if (!existingSnap.empty) return;
+      }
+      const entries = buildEntries();
+      if (entries.length > 0) {
+        await runStep(`sembrar-${sub}`, () => commitChunkedSets(entries));
+      }
+    };
+
+    // Only check/seed subcollections if brand-new user OR if labReports + goals + weeklyMenus are all empty (recovery)
+    let shouldCheckSubcollections = isNewUser;
     if (!isNewUser) {
-      const [labsSnap, goalsSnap, menusSnap] = await Promise.all([
-        getDocs(query(collection(db, 'users', uid, 'labReports'), where('userId', '==', uid), limit(1))),
-        getDocs(query(collection(db, 'users', uid, 'goals'), where('userId', '==', uid), limit(1))),
-        getDocs(query(collection(db, 'users', uid, 'weeklyMenus'), where('userId', '==', uid), limit(1))),
-      ]);
+      const [labsSnap, goalsSnap, menusSnap] = await runStep('revisar-colecciones', () =>
+        Promise.all([
+          getDocs(query(collection(db, 'users', uid, 'labReports'), where('userId', '==', uid), limit(1))),
+          getDocs(query(collection(db, 'users', uid, 'goals'), where('userId', '==', uid), limit(1))),
+          getDocs(query(collection(db, 'users', uid, 'weeklyMenus'), where('userId', '==', uid), limit(1))),
+        ])
+      );
       if (labsSnap.empty && goalsSnap.empty && menusSnap.empty) {
-        needsSubcollectionSeed = true;
+        shouldCheckSubcollections = true;
       }
     }
 
-    if (!needsSubcollectionSeed) return;
+    if (!shouldCheckSubcollections) return;
 
-    const entries: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
-
-    for (const lab of createInitialLabReports(uid)) {
-      const { id, ...rest } = lab;
-      entries.push({
+    await seedSubIfEmpty('labReports', () =>
+      createInitialLabReports(uid).map(({ id, ...rest }) => ({
         ref: doc(db, 'users', uid, 'labReports', id),
         data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      }))
+    );
 
-    {
+    await seedSubIfEmpty('weightLogs', () => {
       const { id, ...rest } = createInitialWeightLog(uid);
-      entries.push({
-        ref: doc(db, 'users', uid, 'weightLogs', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+      return [
+        {
+          ref: doc(db, 'users', uid, 'weightLogs', id),
+          data: {
+            ...stripUndefined(rest as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
         },
-      });
-    }
-
-    const weekKey = getISOWeekKey();
-    entries.push({
-      ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
-      data: {
-        userId: uid,
-        weekKey,
-        label: formatWeekLabel(weekKey),
-        isFavorite: true,
-        days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
+      ];
     });
 
-    for (const g of createInitialGoals(uid)) {
-      const { id, ...rest } = g;
-      entries.push({
+    await seedSubIfEmpty('weeklyMenus', () => {
+      const weekKey = getISOWeekKey();
+      return [
+        {
+          ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
+          data: {
+            userId: uid,
+            weekKey,
+            label: formatWeekLabel(weekKey),
+            isFavorite: true,
+            days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+      ];
+    });
+
+    await seedSubIfEmpty('goals', () =>
+      createInitialGoals(uid).map(({ id, ...rest }) => ({
         ref: doc(db, 'users', uid, 'goals', id),
         data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      }))
+    );
 
-    for (const h of createInitialHabits(uid)) {
-      const { id, ...rest } = h;
-      entries.push({
+    await seedSubIfEmpty('habits', () =>
+      createInitialHabits(uid).map(({ id, ...rest }) => ({
         ref: doc(db, 'users', uid, 'habits', id),
         data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      }))
+    );
 
-    for (const a of createInitialAppointments(uid)) {
-      const { id, ...rest } = a;
-      entries.push({
+    await seedSubIfEmpty('appointments', () =>
+      createInitialAppointments(uid).map(({ id, ...rest }) => ({
         ref: doc(db, 'users', uid, 'appointments', id),
         data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      }))
+    );
 
-    for (const p of createInitialPantry(uid)) {
-      const { id, ...rest } = p;
-      entries.push({
+    await seedSubIfEmpty('pantry', () =>
+      createInitialPantry(uid).map(({ id, ...rest }) => ({
         ref: doc(db, 'users', uid, 'pantry', id),
         data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
-
-    await commitChunkedSets(entries);
+      }))
+    );
   }, []);
 
   // Load offline cache & attach Firestore real-time listeners once authenticated & verified
@@ -457,12 +499,15 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     ensureUserInitialized(user)
+      .then(() => {
+        if (!cancelled) {
+          setSyncError(null);
+        }
+      })
       .catch((err) => {
         console.error('Error initializing user dataset in Firestore:', err);
         if (!cancelled) {
-          setSyncError(
-            'Hubo un problema al inicializar tus datos en la nube. Puedes seguir usando la app o reintentar la sincronización.'
-          );
+          setSyncError(formatFirestoreInitError(err));
         }
       })
       .finally(() => {
@@ -621,12 +666,32 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const path = `users/${user.uid}`;
+    const userRef = doc(db, 'users', user.uid);
     try {
-      await updateDoc(doc(db, 'users', user.uid), {
+      await updateDoc(userRef, {
         ...stripUndefined(nextPatch as unknown as Record<string, unknown>),
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
+    } catch (error: unknown) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'not-found') {
+        try {
+          const merged = {
+            ...profile,
+            ...nextPatch,
+            userId: user.uid,
+          };
+          const { createdAt: _c, updatedAt: _u, ...rest } = merged as unknown as Record<string, unknown>;
+          await setDoc(userRef, {
+            ...stripUndefined(rest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          return;
+        } catch (createErr) {
+          handleFirestoreError(createErr, OperationType.CREATE, path);
+        }
+      }
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   };
