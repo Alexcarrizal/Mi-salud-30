@@ -48,6 +48,7 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/sw-push.js'],
+          navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [

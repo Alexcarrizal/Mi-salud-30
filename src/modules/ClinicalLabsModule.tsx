@@ -204,9 +204,16 @@ export const ClinicalLabsModule: React.FC = () => {
     setShowAddModal(true);
   };
 
+  const isPdfFile = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isImageFile = (file: File) =>
+    file.type.startsWith('image/') ||
+    /\.(jpe?g|png|webp|bmp|gif|jfif|heic|heif)$/i.test(file.name);
+
   const prepareFilePayload = async (file: File): Promise<{ base64: string; mimeType: string }> => {
-    // Compress large camera photos so the JSON payload fits comfortably inside Vercel serverless limits
-    if (file.type.startsWith('image/') && file.size > 1.2 * 1024 * 1024) {
+    const standardImageMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const pdf = isPdfFile(file);
+    // Compress large or non-standard photos so the JSON payload fits cleanly inside Vercel limits
+    if (!pdf && (file.size > 850 * 1024 || !standardImageMimes.has(file.type))) {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
@@ -216,16 +223,23 @@ export const ClinicalLabsModule: React.FC = () => {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const image = new Image();
         image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error('No se pudo procesar la fotografía.'));
+        image.onerror = () =>
+          reject(
+            new Error(
+              'El navegador no pudo abrir este formato de imagen. Intenta guardarla como JPG o PNG y súbela de nuevo.'
+            )
+          );
         image.src = dataUrl;
       });
-      const maxDim = 1800;
+      const maxDim = 1600;
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext('2d');
       if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const compressed = canvas.toDataURL('image/jpeg', 0.82);
         return {
@@ -244,24 +258,25 @@ export const ClinicalLabsModule: React.FC = () => {
       reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
       reader.readAsDataURL(file);
     });
-    return { base64, mimeType: file.type };
+    return { base64, mimeType: pdf ? 'application/pdf' : file.type || 'image/jpeg' };
   };
 
   const processSelectedLabFile = async (file: File) => {
     setOcrError('');
     setOcrNotice('');
     setSaveError('');
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowed.includes(file.type)) {
-      setOcrError('Sube una fotografía JPG, PNG, WebP o un archivo PDF.');
+    const pdf = isPdfFile(file);
+    const img = isImageFile(file);
+    if (!pdf && !img) {
+      setOcrError('Sube una fotografía (JPG, PNG, WebP) o un archivo PDF.');
       return;
     }
-    const maxBytes = file.type === 'application/pdf' ? 3.2 * 1024 * 1024 : 10 * 1024 * 1024;
+    const maxBytes = pdf ? 3.2 * 1024 * 1024 : 15 * 1024 * 1024;
     if (file.size > maxBytes) {
       setOcrError(
-        file.type === 'application/pdf'
+        pdf
           ? 'El PDF supera los 3.2 MB. Comprímelo o toma una foto clara de cada hoja.'
-          : 'La imagen es demasiado grande. Intenta con una foto menor a 10 MB.'
+          : 'La imagen es demasiado grande. Intenta con una foto menor a 15 MB.'
       );
       return;
     }
@@ -284,10 +299,15 @@ export const ClinicalLabsModule: React.FC = () => {
         if (resp.status === 413) {
           throw new Error('El archivo es demasiado pesado para procesarlo. Comprime el PDF o toma una foto más ligera.');
         }
-        throw new Error('El servidor no pudo leer el documento. Puedes ingresar los valores manualmente abajo.');
+        if (resp.status === 504) {
+          throw new Error('El análisis tardó demasiado tiempo. Intenta subir una foto más nítida o por hoja.');
+        }
+        throw new Error(
+          `El servidor devolvió una respuesta inesperada (HTTP ${resp.status}). Puedes intentar de nuevo o capturar los valores manualmente abajo.`
+        );
       }
 
-      if (!resp.ok) throw new Error(data.error || 'No se pudo extraer el estudio.');
+      if (!resp.ok) throw new Error(data.error || `No se pudo extraer el estudio (HTTP ${resp.status}).`);
 
       const ext = (data.extracted || {}) as {
         date?: string;
@@ -523,7 +543,7 @@ export const ClinicalLabsModule: React.FC = () => {
             <span>Subir PDF o foto</span>
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
+              accept="image/*,.pdf,application/pdf"
               onChange={handleDirectUpload}
               className="hidden"
             />
@@ -580,7 +600,7 @@ export const ClinicalLabsModule: React.FC = () => {
                   <span>Subir mi primer estudio (PDF o foto)</span>
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    accept="image/*,.pdf,application/pdf"
                     onChange={handleDirectUpload}
                     className="hidden"
                   />
@@ -974,7 +994,7 @@ export const ClinicalLabsModule: React.FC = () => {
                 <span>{ocrLoading ? 'Analizando...' : 'Subir foto o PDF'}</span>
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  accept="image/*,.pdf,application/pdf"
                   disabled={ocrLoading}
                   onChange={handleFileOCR}
                   className="hidden"

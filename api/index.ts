@@ -1,3 +1,688 @@
-import app from '../server';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import express, { Request, Response, NextFunction } from 'express';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import * as webpushModule from 'web-push';
+import { z } from 'zod';
 
+const webpush =
+  ('default' in webpushModule && webpushModule.default
+    ? webpushModule.default
+    : webpushModule) as typeof webpushModule;
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '10mb' }));
+
+// Load Firebase projectId for ID token verification (works on both local server and Vercel)
+let firebaseProjectId = process.env.FIREBASE_PROJECT_ID || '';
+try {
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
+  ];
+  for (const fbConfigPath of candidates) {
+    if (fs.existsSync(fbConfigPath)) {
+      const raw = JSON.parse(fs.readFileSync(fbConfigPath, 'utf-8'));
+      if (raw.projectId) {
+        firebaseProjectId = raw.projectId;
+        break;
+      }
+    }
+  }
+} catch {
+  // fallback to env var
+}
+
+// Server-side Gemini client (API key stays strictly on the server)
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'Falta configurar GEMINI_API_KEY en las variables de entorno del servidor (Vercel → Settings → Environment Variables).'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+// Verify Firebase ID token using Google's public x509 certificates (no IAM needed)
+let cachedCerts: Record<string, string> = {};
+let certsExpiresAt = 0;
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (now < certsExpiresAt && Object.keys(cachedCerts).length > 0) {
+    return cachedCerts;
+  }
+  const resp = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!resp.ok) {
+    throw new Error('No se pudieron obtener los certificados públicos de Firebase.');
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeSec = maxAgeMatch ? parseInt(maxAgeMatch[1], 10) : 3600;
+  cachedCerts = (await resp.json()) as Record<string, string>;
+  certsExpiresAt = now + maxAgeSec * 1000;
+  return cachedCerts;
+}
+
+interface AuthedRequest extends Request {
+  uid?: string;
+}
+
+async function verifyFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Se requiere iniciar sesión para usar esta función.' });
+    }
+    const token = authHeader.slice(7).trim();
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      return res.status(401).json({ error: 'Token de autenticación inválido.' });
+    }
+
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf-8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8')) as {
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+    };
+
+    if (header.alg !== 'RS256' || !header.kid) {
+      return res.status(401).json({ error: 'Formato de token no compatible.' });
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload.exp || payload.exp < nowSec) {
+      return res.status(401).json({ error: 'Tu sesión expiró. Vuelve a iniciar sesión.' });
+    }
+
+    if (firebaseProjectId) {
+      if (payload.aud !== firebaseProjectId) {
+        return res.status(401).json({ error: 'Token emitido para otro proyecto.' });
+      }
+      if (payload.iss !== `https://securetoken.google.com/${firebaseProjectId}`) {
+        return res.status(401).json({ error: 'Emisor de token inválido.' });
+      }
+    }
+
+    if (!payload.sub || typeof payload.sub !== 'string') {
+      return res.status(401).json({ error: 'Usuario no identificado en el token.' });
+    }
+
+    const certs = await getFirebasePublicCerts();
+    const cert = certs[header.kid];
+    if (!cert) {
+      return res.status(401).json({ error: 'Certificado de verificación no encontrado.' });
+    }
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    const signatureValid = verifier.verify(cert, Buffer.from(parts[2], 'base64url'));
+    if (!signatureValid) {
+      return res.status(401).json({ error: 'Firma de autenticación inválida.' });
+    }
+
+    req.uid = payload.sub;
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Error al verificar la sesión del usuario.' });
+  }
+}
+
+// Configure Web Push VAPID keys safely (never crash cold start if VAPID config is missing)
+let vapidKeys: { publicKey: string; privateKey: string } | null = null;
+try {
+  vapidKeys =
+    process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY
+      ? {
+          publicKey: process.env.VAPID_PUBLIC_KEY,
+          privateKey: process.env.VAPID_PRIVATE_KEY,
+        }
+      : webpush.generateVAPIDKeys();
+
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT || 'mailto:soporte@misalud360.local',
+    vapidKeys.publicKey,
+    vapidKeys.privateKey
+  );
+} catch (err) {
+  console.error('Web Push VAPID initialization skipped:', err);
+}
+
+interface HydrationReminderSlot {
+  id: string;
+  time: string;
+  amountMl: number;
+  enabled: boolean;
+}
+
+interface StoredPushSub {
+  subscription: webpushModule.PushSubscription;
+  timezone: string;
+  schedule: HydrationReminderSlot[];
+  nightStartTime: string;
+  nightProtectionEnabled: boolean;
+  goalReachedToday: boolean;
+  hideSensitiveNotifications: boolean;
+  lastSentMinuteKey?: string;
+}
+
+const pushSubscribers = new Map<string, StoredPushSub>();
+const snoozeTimers = new Map<string, NodeJS.Timeout>();
+
+function getTimeInTimezone(tz: string): { hhmm: string; dateKey: string } {
+  try {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz || 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    return {
+      dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+      hhmm: `${get('hour')}:${get('minute')}`,
+    };
+  } catch {
+    const now = new Date();
+    return {
+      dateKey: now.toISOString().slice(0, 10),
+      hhmm: now.toISOString().slice(11, 16),
+    };
+  }
+}
+
+// Background scheduler for real Web Push hydration reminders (persistent servers only)
+if (!process.env.VERCEL && vapidKeys) {
+  setInterval(async () => {
+    for (const [uid, entry] of pushSubscribers.entries()) {
+      if (entry.goalReachedToday) continue;
+      const { hhmm, dateKey } = getTimeInTimezone(entry.timezone);
+      const minuteKey = `${dateKey}_${hhmm}`;
+      if (entry.lastSentMinuteKey === minuteKey) continue;
+
+      if (entry.nightProtectionEnabled && entry.nightStartTime && hhmm >= entry.nightStartTime) {
+        continue;
+      }
+
+      const matchingSlot = entry.schedule.find((s) => s.enabled && s.time === hhmm);
+      if (!matchingSlot) continue;
+
+      entry.lastSentMinuteKey = minuteKey;
+      const body = entry.hideSensitiveNotifications
+        ? 'Es momento de tu pausa de bienestar programada.'
+        : `Hora de hidratarte: toma aproximadamente ${matchingSlot.amountMl} ml de agua natural.`;
+
+      try {
+        await webpush.sendNotification(
+          entry.subscription,
+          JSON.stringify({
+            title: 'Mi Salud 360',
+            body,
+            type: 'hydration',
+            amountMl: matchingSlot.amountMl,
+            tag: `hydration-${hhmm}`,
+            url: '/?tab=hidratacion',
+          })
+        );
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          pushSubscribers.delete(uid);
+        }
+      }
+    }
+  }, 60_000);
+}
+
+// === PUSH NOTIFICATION ROUTES ===
+
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  if (!vapidKeys) {
+    return res.status(503).json({ error: 'Las notificaciones push no están disponibles en este entorno.' });
+  }
+  return res.json({ publicKey: vapidKeys.publicKey });
+});
+
+const pushSubscribeSchema = z.object({
+  subscription: z.object({
+    endpoint: z.string().url(),
+    keys: z.object({
+      p256dh: z.string().min(1),
+      auth: z.string().min(1),
+    }),
+  }),
+  timezone: z.string().max(80).default('America/Mexico_City'),
+  schedule: z
+    .array(
+      z.object({
+        id: z.string().max(64),
+        time: z.string().regex(/^\d{2}:\d{2}$/),
+        amountMl: z.number().min(50).max(1000),
+        enabled: z.boolean(),
+      })
+    )
+    .max(24),
+  nightStartTime: z.string().regex(/^\d{2}:\d{2}$/).default('20:00'),
+  nightProtectionEnabled: z.boolean().default(true),
+  goalReachedToday: z.boolean().default(false),
+  hideSensitiveNotifications: z.boolean().default(true),
+});
+
+app.post('/api/push/subscribe', verifyFirebaseAuth, (req: AuthedRequest, res) => {
+  const parsed = pushSubscribeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Datos de suscripción push inválidos.' });
+  }
+  pushSubscribers.set(req.uid!, parsed.data);
+  return res.json({ ok: true, scheduledSlots: parsed.data.schedule.filter((s) => s.enabled).length });
+});
+
+app.post('/api/push/test', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  const entry = pushSubscribers.get(req.uid!);
+  if (!entry) {
+    return res.status(404).json({ error: 'Primero activa las notificaciones push en este dispositivo.' });
+  }
+  try {
+    const body = entry.hideSensitiveNotifications
+      ? 'Notificación de prueba de Mi Salud 360 (detalles clínicos ocultos en pantalla bloqueada).'
+      : 'Prueba exitosa: aquí recibirás tus recordatorios de hidratación (250 ml).';
+    await webpush.sendNotification(
+      entry.subscription,
+      JSON.stringify({
+        title: 'Mi Salud 360 — Prueba',
+        body,
+        type: 'hydration',
+        amountMl: 250,
+        tag: 'test-push',
+        url: '/?tab=hidratacion',
+      })
+    );
+    return res.json({ ok: true });
+  } catch {
+    return res.status(500).json({ error: 'No se pudo entregar la notificación push al navegador.' });
+  }
+});
+
+const snoozeSchema = z.object({
+  minutes: z.number().int().min(1).max(60),
+  amountMl: z.number().int().min(50).max(1000).default(250),
+});
+
+app.post('/api/push/snooze', verifyFirebaseAuth, (req: AuthedRequest, res) => {
+  const parsed = snoozeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Parámetros de posposición inválidos.' });
+  }
+  const uid = req.uid!;
+  const existingTimer = snoozeTimers.get(uid);
+  if (existingTimer) clearTimeout(existingTimer);
+
+  const timer = setTimeout(async () => {
+    const entry = pushSubscribers.get(uid);
+    if (!entry || entry.goalReachedToday) return;
+    try {
+      await webpush.sendNotification(
+        entry.subscription,
+        JSON.stringify({
+          title: 'Mi Salud 360 — Recordatorio',
+          body: entry.hideSensitiveNotifications
+            ? 'Recordatorio pospuesto de tu pausa de bienestar.'
+            : `Recordatorio de hidratación: toma ${parsed.data.amountMl} ml de agua natural.`,
+          type: 'hydration',
+          amountMl: parsed.data.amountMl,
+          tag: 'hydration-snooze',
+          url: '/?tab=hidratacion',
+        })
+      );
+    } catch {
+      // ignore delivery failure on expired sub
+    }
+    snoozeTimers.delete(uid);
+  }, parsed.data.minutes * 60_000);
+
+  snoozeTimers.set(uid, timer);
+  return res.json({ ok: true, scheduledInMinutes: parsed.data.minutes });
+});
+
+// Downloadable .ics calendar fallback for devices without background push support
+app.post('/api/calendar/hydration.ics', verifyFirebaseAuth, (req: AuthedRequest, res) => {
+  const schema = z.object({
+    schedule: z
+      .array(
+        z.object({
+          time: z.string().regex(/^\d{2}:\d{2}$/),
+          amountMl: z.number().min(50).max(1000),
+          enabled: z.boolean(),
+        })
+      )
+      .max(24),
+    hideSensitive: z.boolean().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Horario inválido para generar calendario.' });
+  }
+
+  const today = new Date();
+  const y = today.getFullYear();
+  const m = String(today.getMonth() + 1).padStart(2, '0');
+  const d = String(today.getDate()).padStart(2, '0');
+  const dateStr = `${y}${m}${d}`;
+
+  const events = parsed.data.schedule
+    .filter((s) => s.enabled)
+    .map((slot, idx) => {
+      const [hh, mm] = slot.time.split(':');
+      const summary = parsed.data.hideSensitive
+        ? 'Pausa de hidratación — Mi Salud 360'
+        : `Tomar ${slot.amountMl} ml de agua natural — Mi Salud 360`;
+      return [
+        'BEGIN:VEVENT',
+        `UID:misalud360-agua-${idx}-${dateStr}@local`,
+        `DTSTART;TZID=America/Mexico_City:${dateStr}T${hh}${mm}00`,
+        `DTEND;TZID=America/Mexico_City:${dateStr}T${hh}${String(Math.min(59, Number(mm) + 10)).padStart(2, '0')}00`,
+        'RRULE:FREQ=DAILY',
+        `SUMMARY:${summary}`,
+        'DESCRIPTION:Recordatorio diario generado por Mi Salud 360.',
+        'BEGIN:VALARM',
+        'TRIGGER:PT0M',
+        'ACTION:DISPLAY',
+        `DESCRIPTION:${summary}`,
+        'END:VALARM',
+        'END:VEVENT',
+      ].join('\r\n');
+    });
+
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Mi Salud 360//Recordatorios de Hidratacion//ES',
+    'CALSCALE:GREGORIAN',
+    ...events,
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="recordatorios-hidratacion-misalud360.ics"');
+  return res.send(ics);
+});
+
+// === GEMINI AI ENDPOINTS (SERVER-SIDE ONLY) ===
+
+const aiChatSchema = z.object({
+  message: z.string().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        text: z.string().max(4000),
+      })
+    )
+    .max(20)
+    .default([]),
+  includeClinicalData: z.boolean().default(false),
+  context: z.object({
+    profileSummary: z.string().max(2500).optional(),
+    clinicalSummary: z.string().max(3000).optional(),
+    todaySummary: z.string().max(2000).optional(),
+    pantryItems: z.array(z.string().max(100)).max(60).optional(),
+    weeklyMenuSummary: z.string().max(2500).optional(),
+  }),
+});
+
+app.post('/api/ai/chat', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  const parsed = aiChatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Solicitud al asistente inválida.' });
+  }
+
+  try {
+    const ai = getGeminiClient();
+    const { message, history, includeClinicalData, context } = parsed.data;
+
+    const contextBlocks: string[] = [];
+    if (context.profileSummary) contextBlocks.push(`PERFIL Y PREFERENCIAS:\n${context.profileSummary}`);
+    if (context.todaySummary) contextBlocks.push(`ESTADO DE HOY:\n${context.todaySummary}`);
+    if (context.weeklyMenuSummary) contextBlocks.push(`MENÚ SEMANAL ACTUAL:\n${context.weeklyMenuSummary}`);
+    if (context.pantryItems && context.pantryItems.length > 0) {
+      contextBlocks.push(`DESPENSA DISPONIBLE EN CASA:\n${context.pantryItems.join(', ')}`);
+    }
+    if (includeClinicalData && context.clinicalSummary) {
+      contextBlocks.push(`ANÁLISIS CLÍNICOS AUTORIZADOS POR EL USUARIO:\n${context.clinicalSummary}`);
+    } else {
+      contextBlocks.push('ANÁLISIS CLÍNICOS: El usuario no autorizó compartir datos clínicos en esta consulta.');
+    }
+
+    const systemInstruction = `Eres el asistente personal de bienestar y alimentación de "Mi Salud 360" en español de México.
+Responde de forma clara, cálida, práctica, empática y sin mensajes culpabilizantes.
+Prioriza recetas sencillas, rápidas, económicas y con ingredientes fáciles de encontrar en México según el perfil del usuario.
+
+REGLAS CLÍNICAS Y DE SEGURIDAD ESTRICTAS (OBLIGATORIAS):
+1. NUNCA diagnostiques enfermedades.
+2. NUNCA prescribas medicamentos ni dosis, ni recomiendes suspender tratamientos médicos.
+3. NUNCA prometas ni garantices que una dieta, alimento o suplemento normalizará un indicador clínico.
+4. NUNCA inventes valores de laboratorio, rangos de referencia ni información nutricional exacta que no esté verificada; marca siempre como "aproximado" cualquier cálculo nutricional.
+5. Indica claramente qué recomendaciones requieren confirmación o seguimiento con un profesional de la salud.
+6. Evita dietas extremas, hiperproteicas o restricciones renales no indicadas por un profesional.
+7. Usa formato limpio con listas breves y pasos concretos.
+
+CONTEXTO DEL USUARIO (SOLO LO AUTORIZADO):
+${contextBlocks.join('\n\n')}`;
+
+    const conversationText = history
+      .map((h) => `${h.role === 'user' ? 'Usuario' : 'Asistente'}: ${h.text}`)
+      .join('\n');
+    const prompt = conversationText ? `${conversationText}\nUsuario: ${message}` : message;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    return res.json({ reply: response.text || 'No pude generar una respuesta en este momento.' });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Error al consultar el asistente inteligente.';
+    return res.status(502).json({ error: msg });
+  }
+});
+
+// "¿Puedo comer esto?" — Food / Dish / Nutrition Label analyzer
+const foodCheckSchema = z.object({
+  query: z.string().max(400).default(''),
+  imageBase64: z.string().max(8_000_000).optional(),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional(),
+  includeClinicalData: z.boolean().default(false),
+  profileSummary: z.string().max(2000).optional(),
+  clinicalSummary: z.string().max(2500).optional(),
+});
+
+app.post('/api/ai/food-check', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  const parsed = foodCheckSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Envía el nombre del alimento o una fotografía válida.' });
+  }
+  const { query, imageBase64, mimeType, includeClinicalData, profileSummary, clinicalSummary } = parsed.data;
+  if (!query.trim() && !imageBase64) {
+    return res.status(400).json({ error: 'Escribe el nombre del alimento o sube una foto de su etiqueta nutricional.' });
+  }
+
+  try {
+    const ai = getGeminiClient();
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    if (imageBase64 && mimeType) {
+      parts.push({ inlineData: { mimeType, data: imageBase64 } });
+    }
+    parts.push({
+      text: `Analiza este alimento, platillo o etiqueta nutricional en español de México: "${query || 'Producto en la fotografía adjunta'}".
+Contexto del usuario: ${profileSummary || 'Adulto en México buscando hábitos saludables y alimentación equilibrada.'}
+${includeClinicalData && clinicalSummary ? `Contexto clínico autorizado: ${clinicalSummary}` : 'Sin datos clínicos adjuntos.'}
+IMPORTANTE: No inventes cifras nutricionales exactas si no son visibles o verificables; indícalo con honestidad. No digas "prohibido" salvo alergia/restricción confirmada. No diagnostiques ni garantices cambios en análisis clínicos.`,
+    });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: { parts },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            foodName: { type: Type.STRING },
+            verdict: { type: Type.STRING, enum: ['recomendado', 'moderacion', 'limitar'] },
+            suitableRegularly: { type: Type.STRING },
+            reasonablePortion: { type: Type.STRING },
+            aspectsToModerate: { type: Type.STRING },
+            relationToGoals: { type: Type.STRING },
+            healthyAlternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
+            nutritionNote: { type: Type.STRING },
+          },
+          required: [
+            'foodName',
+            'verdict',
+            'suitableRegularly',
+            'reasonablePortion',
+            'aspectsToModerate',
+            'relationToGoals',
+            'healthyAlternatives',
+            'nutritionNote',
+          ],
+        },
+      },
+    });
+
+    const jsonText = (response.text || '{}').trim();
+    const result = JSON.parse(jsonText);
+    return res.json({ result });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'No se pudo analizar el alimento.';
+    return res.status(502).json({ error: msg });
+  }
+});
+
+// OCR / AI extraction of Clinical Lab photos or PDFs (requires manual confirmation on client)
+const extractLabSchema = z.object({
+  fileBase64: z.string().min(20).max(9_000_000),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+});
+
+app.post('/api/ai/extract-lab', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  const parsed = extractLabSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Adjunta una imagen (JPG/PNG/WebP) o documento PDF válido.' });
+  }
+
+  try {
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: parsed.data.mimeType,
+              data: parsed.data.fileBase64,
+            },
+          },
+          {
+            text: `Extrae con precisión los indicadores clínicos visibles en este estudio de laboratorio en español de México.
+NO inventes valores, rangos ni unidades que no aparezcan en el documento. Si un dato numérico no está claro, omítelo o colócalo como texto en textValue.
+Clasifica la categoría en una de: "Química sanguínea", "Hemoglobina glucosilada", "Antígeno prostático", "Biometría hemática", "Examen general de orina", "Perfil de lípidos", "Perfil hepático", "Función renal", "Perfil tiroideo", u "Otro estudio".`,
+          },
+        ],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING, description: 'Fecha en formato YYYY-MM-DD si aparece visible.' },
+            labName: { type: Type.STRING },
+            category: { type: Type.STRING },
+            fasting: { type: Type.BOOLEAN },
+            indicators: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  numericValue: { type: Type.NUMBER },
+                  textValue: { type: Type.STRING },
+                  unit: { type: Type.STRING },
+                  labRefText: { type: Type.STRING },
+                  labMin: { type: Type.NUMBER },
+                  labMax: { type: Type.NUMBER },
+                },
+                required: ['name', 'unit', 'labRefText'],
+              },
+            },
+            extractionWarning: { type: Type.STRING },
+          },
+          required: ['category', 'indicators'],
+        },
+      },
+    });
+
+    const extracted = JSON.parse((response.text || '{}').trim());
+    return res.json({ extracted });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'No se pudieron extraer los valores del archivo.';
+    return res.status(502).json({ error: msg });
+  }
+});
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'mi-salud-360',
+    hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    hasFirebaseProject: Boolean(firebaseProjectId),
+  });
+});
+
+// JSON error fallback for Express body parser (e.g., PayloadTooLargeError / invalid JSON)
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (!err) return next();
+  const status = (err as { status?: number; statusCode?: number })?.status ||
+    (err as { status?: number; statusCode?: number })?.statusCode ||
+    500;
+  if (status === 413) {
+    return res.status(413).json({
+      error: 'El archivo es demasiado pesado. Intenta con una foto más ligera o comprime el PDF.',
+    });
+  }
+  const message = err instanceof Error ? err.message : 'Error interno en el servidor.';
+  return res.status(status).json({ error: message });
+});
+
+export { app };
 export default app;
