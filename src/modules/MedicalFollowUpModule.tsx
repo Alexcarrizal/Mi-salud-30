@@ -126,7 +126,7 @@ export const MedicalFollowUpModule: React.FC = () => {
 
   // Summary data for "Preparar mi consulta médica"
   const prepSummary = useMemo(() => {
-    const bmi = profile ? calculateBMI(profile.currentWeightKg, profile.heightCm) : 30.85;
+    const bmi = profile ? calculateBMI(profile.currentWeightKg, profile.heightCm) : 0;
     const avgHydration = (() => {
       if (hydrationLogs.length === 0) return 0;
       const byDay = new Map<string, number>();
@@ -137,10 +137,10 @@ export const MedicalFollowUpModule: React.FC = () => {
     const recentActMins = activityLogs.slice(-7).reduce((a, b) => a + b.minutes, 0);
 
     const lines = [
-      `Peso actual: ${profile?.currentWeightKg ?? 84} kg (inicial: ${profile?.initialWeightKg ?? 84} kg) · IMC: ${bmi} · Meta inicial: ${profile?.firstGoalWeightKg ?? 80} kg.`,
-      `Hidratación promedio reciente: ${avgHydration > 0 ? `${avgHydration} ml/día` : 'en transición desde <1 L/día'} (objetivo actual: ${profile?.hydrationGoalMl ?? 1850} ml/día).`,
+      `Peso actual: ${profile?.currentWeightKg ?? '—'} kg (inicial: ${profile?.initialWeightKg ?? '—'} kg) · IMC: ${bmi || '—'} · Primera meta: ${profile?.firstGoalWeightKg ?? '—'} kg.`,
+      `Hidratación promedio reciente: ${avgHydration > 0 ? `${avgHydration} ml/día` : 'sin registros recientes'} (objetivo actual: ${profile?.hydrationGoalMl ?? 2000} ml/día).`,
       `Actividad física reciente registrada: ${recentActMins} minutos acumulados (plan de caminata progresiva Semana ${profile?.activityPlanWeek ?? 1}).`,
-      `Nocturia referida: ${profile?.nocturiaCount ?? 1} vez por noche · Alcohol: ${profile?.alcoholConsumption || 'Ocasional (evitando durante estudio de GGT)'}.`,
+      `Nocturia referida: ${profile?.nocturiaCount ?? 0} veces por noche · Alcohol: ${profile?.alcoholConsumption || 'No especificado'}.`,
       `Medicamentos sistémicos actuales: ${profile?.systemicMedications || 'Ninguno'} · Hipertensión conocida: ${profile?.knownHypertension ? 'Sí' : 'No'}.`,
     ];
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Apple,
@@ -90,6 +90,15 @@ const AppShell: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const autoOpenedForUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!user || needsEmailVerification || dataLoading || !profile) return;
+    if (!profile.onboardingCompleted && autoOpenedForUidRef.current !== user.uid) {
+      autoOpenedForUidRef.current = user.uid;
+      setOnboardingOpen(true);
+    }
+  }, [user, needsEmailVerification, dataLoading, profile]);
 
   // Cross-module recipe deep link
   const [pendingRecipeId, setPendingRecipeId] = useState<string | null>(null);

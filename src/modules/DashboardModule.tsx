@@ -42,6 +42,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 }) => {
   const {
     profile,
+    labReports,
     hydrationLogs,
     activityLogs,
     habits,
@@ -106,6 +107,39 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     }
     return keys;
   }, []);
+
+  // Dynamic priority clinical flags computed strictly from user's own labReports
+  const flaggedLabIndicators = useMemo(() => {
+    const chronological = [...labReports].sort((a, b) => a.date.localeCompare(b.date));
+    const latestByKey = new Map<
+      string,
+      { name: string; valueText: string; unit: string; status: string; date: string; note?: string }
+    >();
+    for (const rep of chronological) {
+      for (const ind of rep.indicators) {
+        const valueText = ind.numericValue !== undefined ? String(ind.numericValue) : ind.textValue || '';
+        latestByKey.set(ind.key || ind.name.toLowerCase(), {
+          name: ind.name,
+          valueText,
+          unit: ind.unit || '',
+          status: ind.status,
+          date: rep.date,
+          note: ind.clinicalNote,
+        });
+      }
+    }
+    const priorityRank: Record<string, number> = {
+      valoracion_medica: 0,
+      elevado: 1,
+      cercano_limite: 2,
+      bajo: 3,
+      dentro_rango: 4,
+    };
+    return Array.from(latestByKey.values())
+      .filter((item) => item.status !== 'dentro_rango')
+      .sort((a, b) => (priorityRank[a.status] ?? 9) - (priorityRank[b.status] ?? 9))
+      .slice(0, 4);
+  }, [labReports]);
 
   if (!profile) {
     return (
@@ -272,7 +306,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               onClick={onOpenOnboarding}
               className="min-h-[42px] px-4 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 text-sm font-medium hover:bg-emerald-100 dark:hover:bg-emerald-950/70 transition-colors whitespace-nowrap"
             >
-              Personalizar cocina y horarios
+              Configurar mis datos y estudios
             </button>
           )}
           <button
@@ -568,42 +602,91 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
         {/* Right: Priority Clinical Recommendations, Appointments, Goals & Non-Guilt Summary */}
         <div className="lg:col-span-5 space-y-6">
-          {/* Priority Recommendations */}
+          {/* Priority Recommendations (Dynamic from user's own lab reports) */}
           <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                Recomendaciones prioritarias
+                Seguimiento de tus análisis
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigate('analisis')}
                 className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
               >
-                Ver análisis
+                {labReports.length > 0 ? 'Ver análisis' : 'Subir estudios'}
               </button>
             </div>
 
-            <div className="space-y-3 text-sm">
-              <div className="p-3.5 rounded-xl bg-red-50/80 dark:bg-red-950/30 border border-red-200 dark:border-red-900/70 space-y-1">
-                <div className="flex items-center gap-2 text-red-700 dark:text-red-300 font-semibold text-xs">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>PSA total: 5.70 ng/mL · Valoración médica</span>
+            {labReports.length === 0 ? (
+              <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2.5">
+                <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                  Aún no has cargado tus análisis clínicos
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Sube tu PDF o foto de laboratorio para llevar tu historial personal y resaltar automáticamente los indicadores a vigilar.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('analisis')}
+                    className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Subir mis análisis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenOnboarding}
+                    className="min-h-[36px] px-3.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold"
+                  >
+                    Asistente inicial
+                  </button>
                 </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                  Agendar consulta con urólogo en las próximas semanas para investigar la causa.
+              </div>
+            ) : flaggedLabIndicators.length === 0 ? (
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-1">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold text-xs">
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Tus indicadores registrados están dentro de rango</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Tienes {labReports.length} estudio(s) en tu expediente. Comparte siempre tus resultados con tu médico de cabecera.
                 </p>
               </div>
-
-              <div className="p-3.5 rounded-xl bg-orange-50/80 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900/70 space-y-1">
-                <div className="flex items-center gap-2 text-orange-700 dark:text-orange-300 font-semibold text-xs">
-                  <Stethoscope className="w-4 h-4 shrink-0" />
-                  <span>Creatinina 1.40 mg/dL · GGT 59.2 U/L</span>
-                </div>
-                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                  Prioriza agua natural constante, evita alcohol y no te automediques con antiinflamatorios (AINEs).
-                </p>
+            ) : (
+              <div className="space-y-3 text-sm">
+                {flaggedLabIndicators.map((flag) => {
+                  const isHigh = flag.status === 'valoracion_medica';
+                  return (
+                    <div
+                      key={`${flag.name}-${flag.date}`}
+                      className={`p-3.5 rounded-xl border space-y-1 ${
+                        isHigh
+                          ? 'bg-red-50/80 dark:bg-red-950/30 border-red-200 dark:border-red-900/70'
+                          : 'bg-orange-50/80 dark:bg-orange-950/30 border-orange-200 dark:border-orange-900/70'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center gap-2 font-semibold text-xs ${
+                          isHigh ? 'text-red-700 dark:text-red-300' : 'text-orange-700 dark:text-orange-300'
+                        }`}
+                      >
+                        {isHigh ? (
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Stethoscope className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {flag.name}: {flag.valueText} {flag.unit}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {flag.note || 'Indicador fuera o cercano al límite de referencia. Coméntalo en tu próxima consulta médica.'}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+            )}
           </section>
 
           {/* Upcoming Appointments & Clinical Studies */}
@@ -620,19 +703,25 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 Seguimiento médico
               </button>
             </div>
-            <div className="space-y-3">
-              {[...upcomingConsults.slice(0, 2), ...upcomingStudies.slice(0, 2)].map((item) => (
-                <div key={item.id} className="flex items-start gap-3 text-sm">
-                  <Calendar className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="font-medium text-slate-900 dark:text-slate-100 leading-snug">{item.title}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {item.dateTime || item.windowLabel || 'Por confirmar con profesional'}
-                    </p>
+            {upcomingConsults.length === 0 && upcomingStudies.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                No tienes citas o estudios pendientes registrados. Puedes agendar tus consultas desde el módulo de Seguimiento médico.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {[...upcomingConsults.slice(0, 2), ...upcomingStudies.slice(0, 2)].map((item) => (
+                  <div key={item.id} className="flex items-start gap-3 text-sm">
+                    <Calendar className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-900 dark:text-slate-100 leading-snug">{item.title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {item.dateTime || item.windowLabel || 'Por confirmar con profesional'}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Weekly Goals & Non-Guilt Summary */}
@@ -649,16 +738,22 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 Ver todas
               </button>
             </div>
-            <div className="space-y-2.5">
-              {goals.slice(0, 4).map((g) => (
-                <div key={g.id} className="flex items-center gap-2.5 text-sm">
-                  <Target className={`w-4 h-4 shrink-0 ${g.completed ? 'text-emerald-600' : 'text-slate-400'}`} />
-                  <span className={g.completed ? 'line-through text-slate-400' : 'text-slate-700 dark:text-slate-200'}>
-                    {g.title}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {goals.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Aún no has creado metas personales. Agrega tus objetivos de salud en el módulo de Metas y hábitos.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {goals.slice(0, 4).map((g) => (
+                  <div key={g.id} className="flex items-center gap-2.5 text-sm">
+                    <Target className={`w-4 h-4 shrink-0 ${g.completed ? 'text-emerald-600' : 'text-slate-400'}`} />
+                    <span className={g.completed ? 'line-through text-slate-400' : 'text-slate-700 dark:text-slate-200'}>
+                      {g.title}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               <strong>Balance semanal:</strong> Llevas {weeklyHabitPct}% de cumplimiento en tus hábitos y{' '}
               {totalLost > 0 ? `${totalLost} kg avanzados` : 'estás construyendo tu línea base saludable'}. Cada paso pequeño cuenta; si un día se complica, simplemente retomamos al siguiente.

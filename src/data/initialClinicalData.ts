@@ -64,26 +64,26 @@ export function buildHydrationScheduleForSleep(
   return slots;
 }
 
-export function createInitialUserProfile(userId: string, displayName: string, email: string): UserProfile {
+export function createBlankUserProfile(userId: string, displayName: string, email: string): UserProfile {
   return {
     userId,
     displayName: displayName || 'Usuario',
     email: email || '',
     sex: 'Masculino',
-    age: 50,
-    initialWeightKg: 84,
-    currentWeightKg: 84,
-    heightCm: 165,
-    firstGoalWeightKg: 80,
-    secondGoalWeightKg: 76,
-    initialWaterIntake: 'Menos de 1 litro diario',
+    age: 35,
+    initialWeightKg: 70,
+    currentWeightKg: 70,
+    heightCm: 170,
+    firstGoalWeightKg: 70,
+    secondGoalWeightKg: 70,
+    initialWaterIntake: '1 a 1.5 litros diarios',
     alcoholConsumption: 'Ocasional',
     knownHypertension: false,
     familyHistoryProstateCancer: false,
     systemicMedications: 'Ninguno',
     fastingLabs: true,
-    nocturiaCount: 1,
-    livesAlone: true,
+    nocturiaCount: 0,
+    livesAlone: false,
     cookingExperience: 'Principiante',
     householdSize: 1,
     country: 'México',
@@ -91,7 +91,7 @@ export function createInitialUserProfile(userId: string, displayName: string, em
     timezone: 'America/Mexico_City',
     allergies: [],
     dislikedFoods: [],
-    favoriteFoods: ['Pollo sin piel', 'Aguacate', 'Frijoles', 'Nopales'],
+    favoriteFoods: [],
     medicalRestrictions: [],
     weeklyFoodBudgetMxn: 900,
     workHours: '09:00 - 18:00',
@@ -103,7 +103,7 @@ export function createInitialUserProfile(userId: string, displayName: string, em
     },
     wakeTime: '07:00',
     sleepTime: '23:00',
-    kitchenTools: ['Sartén antiadherente', 'Olla mediana', 'Tabla y cuchillo', 'Comal', 'Colador'],
+    kitchenTools: ['Sartén antiadherente', 'Olla mediana', 'Tabla y cuchillo', 'Comal'],
     appliances: {
       refrigerator: true,
       freezer: true,
@@ -113,8 +113,8 @@ export function createInitialUserProfile(userId: string, displayName: string, em
       airFryer: false,
     },
     activityLevel: 'Principiante / Sedentario',
-    maxCookingMinutes: 20,
-    hydrationGoalMl: 1850,
+    maxCookingMinutes: 25,
+    hydrationGoalMl: 2000,
     hydrationSchedule: DEFAULT_HYDRATION_SCHEDULE,
     nightProtection: {
       enabled: true,
@@ -127,7 +127,7 @@ export function createInitialUserProfile(userId: string, displayName: string, em
     weighInDay: 'Lunes',
     menuGenerationDay: 'Domingo',
     shoppingDay: 'Sábado',
-    mealPrepDays: ['Domingo', 'Miércoles'],
+    mealPrepDays: ['Domingo'],
     units: 'metric',
     theme: 'light',
     aiClinicalConsent: false,
@@ -136,6 +136,20 @@ export function createInitialUserProfile(userId: string, displayName: string, em
     activityPlanWeek: 1,
     activityRestDays: ['Miércoles', 'Domingo'],
   };
+}
+
+export function createInitialUserProfile(userId: string, displayName: string, email: string): UserProfile {
+  return createBlankUserProfile(userId, displayName, email);
+}
+
+export function createStarterHabits(userId: string): Omit<HabitItem, 'createdAt' | 'updatedAt'>[] {
+  return [
+    { id: 'habit-agua', userId, title: 'Cumplir mi meta diaria de agua natural', category: 'Hidratación', paused: false, completedDates: [] },
+    { id: 'habit-verduras', userId, title: 'Incluir verduras en mis comidas', category: 'Alimentación', paused: false, completedDates: [] },
+    { id: 'habit-sin-refresco', userId, title: 'Evitar refrescos y bebidas azucaradas', category: 'Alimentación', paused: false, completedDates: [] },
+    { id: 'habit-actividad', userId, title: 'Realizar actividad física', category: 'Movimiento', paused: false, completedDates: [] },
+    { id: 'habit-dormir', userId, title: 'Dormir entre 7 y 8 horas', category: 'Descanso', paused: false, completedDates: [] },
+  ];
 }
 
 export function createInitialLabReports(userId: string): Omit<LabReport, 'createdAt' | 'updatedAt'>[] {
@@ -449,19 +463,19 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     clinicalTarget: '≤ 1.33 mg/dL + revisar TFGe y albúmina/creatinina',
     priorityLevel: 'seguimiento',
     statusLabel: 'Ligeramente elevada',
-    simpleExplanation: 'Es un producto natural del metabolismo muscular que filtran los riñones. Un nivel de 1.40 mg/dL merece vigilancia médica y buena hidratación.',
+    simpleExplanation: 'Es un producto natural del metabolismo muscular que filtran los riñones. Un nivel por arriba del rango del laboratorio merece vigilancia médica y buena hidratación.',
     possibleCauses: [
-      'Ingesta baja de agua natural (< 1 L diario reportado).',
-      'Variación individual de masa muscular o ejercicio previo.',
+      'Ingesta baja de agua natural o deshidratación leve.',
+      'Variación individual de masa muscular o ejercicio intenso previo.',
       'Cambios en la función renal que requieren confirmarse con estudios complementarios.',
     ],
     recommendations: [
-      'Mantener una hidratación gradual y constante (1.5 a 2.0 L/día según indicación médica).',
+      'Mantener una hidratación gradual y constante según indicación médica.',
       'Evitar automedicación con antiinflamatorios (ibuprofeno, naproxeno, diclofenaco, ketorolaco).',
-      'Evitar suplementos de creatina y dietas altas en proteína.',
+      'Evitar suplementos de creatina y dietas altas en proteína sin supervisión.',
       'Consultar con médico para solicitar TFGe (filtración glomerular estimada) y relación albúmina/creatinina en orina.',
     ],
-    nextReviewWindow: 'En 1 a 2 semanas según indicación médica',
+    nextReviewWindow: 'Según indicación médica',
   },
   {
     key: 'ggt',
@@ -471,7 +485,7 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     labRef: '7–55 U/L',
     clinicalTarget: '≤ 55 U/L',
     priorityLevel: 'seguimiento',
-    statusLabel: 'Ligeramente elevada',
+    statusLabel: 'En seguimiento',
     simpleExplanation: 'Enzima sensible del hígado y vías biliares. Suele elevarse con consumo de alcohol o acumulación de grasa hepática.',
     possibleCauses: [
       'Consumo de bebidas alcohólicas, incluso ocasional.',
@@ -479,9 +493,9 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
       'Uso de ciertos medicamentos o suplementos herbolarios.',
     ],
     recommendations: [
-      'Evitar completamente bebidas alcohólicas mientras se estudia este valor.',
+      'Evitar bebidas alcohólicas mientras se estudia este valor.',
       'Mejorar la calidad de la alimentación reduciendo azúcares y ultraprocesados.',
-      'Caminar regularmente y avanzar hacia la meta gradual de peso (80 kg).',
+      'Realizar actividad física constante y avanzar gradualmente hacia tu meta de peso.',
       'Consultar con tu médico si conviene repetir perfil hepático y realizar un ultrasonido abdominal.',
     ],
     nextReviewWindow: 'En 4 a 8 semanas según indicación médica',
@@ -495,9 +509,9 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     clinicalTarget: 'Objetivo orientativo < 100 mg/dL',
     priorityLevel: 'seguimiento',
     statusLabel: 'Cercana al límite (criterio clínico)',
-    simpleExplanation: 'Aunque está dentro del rango impreso del laboratorio, según criterios clínicos habituales un valor en ayunas entre 100 y 125 mg/dL amerita mejoras en estilo de vida.',
+    simpleExplanation: 'Según criterios clínicos habituales, un valor en ayunas entre 100 y 125 mg/dL amerita mejoras en estilo de vida y seguimiento con tu médico.',
     possibleCauses: [
-      'Peso corporal por arriba del rango saludable (IMC 30.85).',
+      'Peso corporal por arriba del rango saludable.',
       'Baja actividad física o consumo de bebidas azucaradas y harinas refinadas.',
       'Estrés o pocas horas de descanso la noche previa al estudio.',
     ],
@@ -517,15 +531,15 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     labRef: 'Menor de 200 mg/dL',
     clinicalTarget: '< 200 mg/dL + perfil completo (HDL/LDL)',
     priorityLevel: 'preventivo',
-    statusLabel: 'Dentro del rango, cercano al límite',
-    simpleExplanation: 'Está dentro del límite deseable (195 mg/dL), pero muy cerca de 200 mg/dL. Conviene conocer cuánto corresponde a colesterol HDL y LDL.',
+    statusLabel: 'Preventivo',
+    simpleExplanation: 'Conviene vigilar el colesterol total junto con sus fracciones HDL y LDL para cuidar la salud cardiovascular.',
     possibleCauses: [
       'Consumo frecuente de embutidos, grasas saturadas o comida rápida.',
       'Baja ingesta de fibra soluble (avena, frijoles, lentejas, verduras).',
     ],
     recommendations: [
       'Priorizar aceite de oliva, aguacate, pescado, avena y legumbres.',
-      'Limitar chorizo, tocino, carnitas en exceso y pan dulce.',
+      'Limitar embutidos, grasas saturadas y pan dulce.',
       'Solicitar un perfil de lípidos completo (HDL, LDL y no-HDL) en tu siguiente control.',
     ],
     nextReviewWindow: 'En aproximadamente 3 meses',
@@ -538,8 +552,8 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     labRef: 'Menor de 150 mg/dL',
     clinicalTarget: '< 150 mg/dL',
     priorityLevel: 'preventivo',
-    statusLabel: 'Dentro del rango, cercano al límite',
-    simpleExplanation: 'Son grasas circulantes muy sensibles a los azúcares añadidos, harinas refinadas y alcohol. En 143 mg/dL conviene mantenerlos a la baja.',
+    statusLabel: 'Preventivo',
+    simpleExplanation: 'Son grasas circulantes muy sensibles a los azúcares añadidos, harinas refinadas y alcohol.',
     possibleCauses: [
       'Consumo de refrescos, pan dulce, alcohol o ultraprocesados.',
       'Exceso de peso corporal y sedentarismo.',
@@ -547,7 +561,7 @@ export const PRIORITY_MARKERS: PriorityMarkerMeta[] = [
     recommendations: [
       'Reducir azúcares añadidos y bebidas alcohólicas.',
       'Incluir pescado 2 veces por semana y caminatas regulares.',
-      'Repetir en aproximadamente 3 meses dentro del perfil de lípidos completo.',
+      'Repetir dentro del perfil de lípidos completo según indicación médica.',
     ],
     nextReviewWindow: 'En aproximadamente 3 meses',
   },

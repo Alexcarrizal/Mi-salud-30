@@ -4,6 +4,7 @@ import {
   Download,
   LogOut,
   Moon,
+  RotateCcw,
   Save,
   Shield,
   Sun,
@@ -25,6 +26,7 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
     exportBackupJson,
     restoreBackupJson,
     logout,
+    resetAllDataToFresh,
     deleteAccountAndAllData,
   } = useHealth();
 
@@ -37,6 +39,8 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
   const [savedNotice, setSavedNotice] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [confirmResetFresh, setConfirmResetFresh] = useState(false);
+  const [resettingFresh, setResettingFresh] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -63,10 +67,11 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
     await saveProfile({
       displayName: form.displayName,
       sex: form.sex,
-      age: Number(form.age) || 50,
-      heightCm: Number(form.heightCm) || 165,
-      firstGoalWeightKg: Number(form.firstGoalWeightKg) || 80,
-      secondGoalWeightKg: Number(form.secondGoalWeightKg) || 76,
+      age: Number(form.age) || 35,
+      heightCm: Number(form.heightCm) || 170,
+      currentWeightKg: Number(form.currentWeightKg) || 70,
+      firstGoalWeightKg: Number(form.firstGoalWeightKg) || 70,
+      secondGoalWeightKg: Number(form.secondGoalWeightKg) || 70,
       alcoholConsumption: form.alcoholConsumption,
       knownHypertension: form.knownHypertension,
       familyHistoryProstateCancer: form.familyHistoryProstateCancer,
@@ -165,6 +170,38 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
         </div>
       </div>
 
+      {/* Prominent Fresh Start Card */}
+      <section className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            ¿Quieres subir toda tu información desde cero?
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            Borra cualquier dato previo o de ejemplo y abre el asistente guiado para capturar tus datos personales reales y subir tus propios estudios clínicos en PDF o foto.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={onOpenOnboarding}
+              className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Abrir asistente inicial
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={resettingFresh}
+            onClick={() => setConfirmResetFresh(true)}
+            className="min-h-[42px] px-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>{resettingFresh ? 'Reiniciando...' : 'Empezar desde cero'}</span>
+          </button>
+        </div>
+      </section>
+
       <form onSubmit={handleSave} className="space-y-5">
         {/* Personal & Clinical Profile */}
         <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
@@ -178,7 +215,7 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
                 onClick={onOpenOnboarding}
                 className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
               >
-                Abrir guía de bienvenida
+                Asistente de configuración
               </button>
             )}
           </div>
@@ -220,10 +257,23 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
               Estatura (cm)
               <input
                 type="number"
-                min="120"
-                max="230"
+                min="100"
+                max="240"
                 value={form.heightCm}
                 onChange={(e) => setForm({ ...form, heightCm: Number(e.target.value) })}
+                className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white tabular-nums"
+              />
+            </label>
+
+            <label className="text-xs text-slate-600 dark:text-slate-400 flex flex-col gap-1">
+              Peso actual (kg)
+              <input
+                type="number"
+                step="0.1"
+                min="25"
+                max="300"
+                value={form.currentWeightKg}
+                onChange={(e) => setForm({ ...form, currentWeightKg: Number(e.target.value) })}
                 className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white tabular-nums"
               />
             </label>
@@ -625,6 +675,25 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmResetFresh}
+        title="Empezar desde cero"
+        description="Se borrarán los análisis clínicos, registros de peso, agua, citas y metas actuales de tu cuenta (sin eliminar tu inicio de sesión) y se abrirá el asistente para que subas tus datos personales y estudios reales."
+        confirmLabel="Sí, limpiar y empezar de cero"
+        onCancel={() => setConfirmResetFresh(false)}
+        onConfirm={async () => {
+          setConfirmResetFresh(false);
+          setResettingFresh(true);
+          try {
+            await resetAllDataToFresh();
+            setBackupNotice('Tus datos fueron reiniciados. Ahora puedes cargar tu información real.');
+            onOpenOnboarding?.();
+          } finally {
+            setResettingFresh(false);
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={confirmDeleteAccount}

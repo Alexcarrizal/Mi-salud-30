@@ -18,7 +18,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -45,13 +44,8 @@ import {
 } from '../types/health';
 import {
   buildHydrationScheduleForSleep,
-  createInitialAppointments,
-  createInitialGoals,
-  createInitialHabits,
-  createInitialLabReports,
-  createInitialPantry,
-  createInitialUserProfile,
-  createInitialWeightLog,
+  createBlankUserProfile,
+  createStarterHabits,
   INITIAL_WEEKLY_MENU_DAYS,
 } from '../data/initialClinicalData';
 import { calculateBMI, formatWeekLabel, getISOWeekKey, getTodayKey, makeSafeId } from '../lib/healthUtils';
@@ -84,6 +78,7 @@ interface HealthContextValue {
   resendVerification: () => Promise<void>;
   checkVerificationStatus: () => Promise<boolean>;
   logout: () => Promise<void>;
+  resetAllDataToFresh: () => Promise<void>;
   deleteAccountAndAllData: () => Promise<void>;
   // Mutations
   saveProfile: (patch: Partial<UserProfile>) => Promise<void>;
@@ -279,7 +274,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isNewUser = !snap.exists();
 
     if (isNewUser) {
-      const initialProfile = createInitialUserProfile(
+      const blankProfile = createBlankUserProfile(
         uid,
         (fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuario').slice(0, 120),
         (fbUser.email || '').slice(0, 200)
@@ -287,132 +282,44 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       await runStep('crear-perfil', () =>
         setDoc(userRef, {
-          ...stripUndefined(initialProfile as unknown as Record<string, unknown>),
+          ...stripUndefined(blankProfile as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
-    }
 
-    const seedSubIfEmpty = async (
-      sub: string,
-      buildEntries: () => Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>
-    ) => {
-      if (!isNewUser) {
-        const existingSnap = await runStep(`revisar-${sub}`, () =>
-          getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid), limit(1)))
-        );
-        if (!existingSnap.empty) return;
-      }
-      const entries = buildEntries();
-      if (entries.length > 0) {
-        await runStep(`sembrar-${sub}`, () => commitChunkedSets(entries));
-      }
-    };
-
-    // Only check/seed subcollections if brand-new user OR if labReports + goals + weeklyMenus are all empty (recovery)
-    let shouldCheckSubcollections = isNewUser;
-    if (!isNewUser) {
-      const [labsSnap, goalsSnap, menusSnap] = await runStep('revisar-colecciones', () =>
-        Promise.all([
-          getDocs(query(collection(db, 'users', uid, 'labReports'), where('userId', '==', uid), limit(1))),
-          getDocs(query(collection(db, 'users', uid, 'goals'), where('userId', '==', uid), limit(1))),
-          getDocs(query(collection(db, 'users', uid, 'weeklyMenus'), where('userId', '==', uid), limit(1))),
+      // Seed only a starter weekly menu and 5 general healthy habits (no fake clinical records)
+      const weekKey = getISOWeekKey();
+      await runStep('sembrar-menu', () =>
+        commitChunkedSets([
+          {
+            ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
+            data: {
+              userId: uid,
+              weekKey,
+              label: formatWeekLabel(weekKey),
+              isFavorite: true,
+              days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          },
         ])
       );
-      if (labsSnap.empty && goalsSnap.empty && menusSnap.empty) {
-        shouldCheckSubcollections = true;
-      }
+
+      await runStep('sembrar-habitos', () =>
+        commitChunkedSets(
+          createStarterHabits(uid).map(({ id, ...rest }) => ({
+            ref: doc(db, 'users', uid, 'habits', id),
+            data: {
+              ...stripUndefined(rest as unknown as Record<string, unknown>),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          }))
+        )
+      );
     }
-
-    if (!shouldCheckSubcollections) return;
-
-    await seedSubIfEmpty('labReports', () =>
-      createInitialLabReports(uid).map(({ id, ...rest }) => ({
-        ref: doc(db, 'users', uid, 'labReports', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }))
-    );
-
-    await seedSubIfEmpty('weightLogs', () => {
-      const { id, ...rest } = createInitialWeightLog(uid);
-      return [
-        {
-          ref: doc(db, 'users', uid, 'weightLogs', id),
-          data: {
-            ...stripUndefined(rest as unknown as Record<string, unknown>),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          },
-        },
-      ];
-    });
-
-    await seedSubIfEmpty('weeklyMenus', () => {
-      const weekKey = getISOWeekKey();
-      return [
-        {
-          ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
-          data: {
-            userId: uid,
-            weekKey,
-            label: formatWeekLabel(weekKey),
-            isFavorite: true,
-            days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          },
-        },
-      ];
-    });
-
-    await seedSubIfEmpty('goals', () =>
-      createInitialGoals(uid).map(({ id, ...rest }) => ({
-        ref: doc(db, 'users', uid, 'goals', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }))
-    );
-
-    await seedSubIfEmpty('habits', () =>
-      createInitialHabits(uid).map(({ id, ...rest }) => ({
-        ref: doc(db, 'users', uid, 'habits', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }))
-    );
-
-    await seedSubIfEmpty('appointments', () =>
-      createInitialAppointments(uid).map(({ id, ...rest }) => ({
-        ref: doc(db, 'users', uid, 'appointments', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }))
-    );
-
-    await seedSubIfEmpty('pantry', () =>
-      createInitialPantry(uid).map(({ id, ...rest }) => ({
-        ref: doc(db, 'users', uid, 'pantry', id),
-        data: {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }))
-    );
   }, []);
 
   // Load offline cache & attach Firestore real-time listeners once authenticated & verified
@@ -451,7 +358,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Ensure profile is hydrated with safe defaults so modules never render a blank white screen
     if (!hydratedFromCache) {
       setProfile(
-        createInitialUserProfile(
+        createBlankUserProfile(
           uid,
           (user.displayName || user.email?.split('@')[0] || 'Usuario').slice(0, 120),
           (user.email || '').slice(0, 200)
@@ -620,6 +527,100 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const logout = async () => {
     await signOut(auth);
+  };
+
+  const resetAllDataToFresh = async () => {
+    if (!user) return;
+    const uid = user.uid;
+    const subcollections = [
+      'labReports',
+      'hydrationLogs',
+      'sleepLogs',
+      'weightLogs',
+      'activityLogs',
+      'habits',
+      'goals',
+      'appointments',
+      'weeklyMenus',
+      'pantry',
+      'shoppingItems',
+      'dailyTasks',
+    ];
+    try {
+      for (const sub of subcollections) {
+        const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
+        for (let i = 0; i < snap.docs.length; i += MAX_BATCH_OPS) {
+          const batch = writeBatch(db);
+          snap.docs.slice(i, i + MAX_BATCH_OPS).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      }
+
+      const freshProfile = createBlankUserProfile(
+        uid,
+        (user.displayName || user.email?.split('@')[0] || 'Usuario').slice(0, 120),
+        (user.email || '').slice(0, 200)
+      );
+      const { userId: _uid, ...mutableFresh } = freshProfile;
+      const userRef = doc(db, 'users', uid);
+      try {
+        await updateDoc(userRef, {
+          ...stripUndefined(mutableFresh as unknown as Record<string, unknown>),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'not-found') {
+          await setDoc(userRef, {
+            ...stripUndefined(freshProfile as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      // Restore clean starter habits & weekly menu without any fake clinical data
+      const weekKey = getISOWeekKey();
+      await commitChunkedSets([
+        {
+          ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
+          data: {
+            userId: uid,
+            weekKey,
+            label: formatWeekLabel(weekKey),
+            isFavorite: true,
+            days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+        ...createStarterHabits(uid).map(({ id, ...rest }) => ({
+          ref: doc(db, 'users', uid, 'habits', id),
+          data: {
+            ...stripUndefined(rest as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        })),
+      ]);
+
+      localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
+      setProfile(freshProfile);
+      setLabReports([]);
+      setHydrationLogs([]);
+      setSleepLogs([]);
+      setWeightLogs([]);
+      setActivityLogs([]);
+      setGoals([]);
+      setAppointments([]);
+      setPantry([]);
+      setShoppingItems([]);
+      setDailyTasks([]);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    }
   };
 
   const deleteAccountAndAllData = async () => {
@@ -1229,6 +1230,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resendVerification,
       checkVerificationStatus,
       logout,
+      resetAllDataToFresh,
       deleteAccountAndAllData,
       saveProfile,
       addLabReport,

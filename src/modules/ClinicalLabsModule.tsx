@@ -117,6 +117,47 @@ export const ClinicalLabsModule: React.FC = () => {
     return Array.from(map.values());
   }, [labReports]);
 
+  // Dynamic priority cards computed strictly from user's uploaded lab reports
+  const dynamicPriorityCards = useMemo(() => {
+    const chronological = [...labReports].sort((a, b) => a.date.localeCompare(b.date));
+    const latestByKey = new Map<string, { ind: LabIndicator; date: string; reportNotes: string }>();
+    for (const rep of chronological) {
+      for (const ind of rep.indicators) {
+        const k = ind.key || ind.name.toLowerCase();
+        latestByKey.set(k, { ind, date: rep.date, reportNotes: rep.medicalNotes || '' });
+      }
+    }
+
+    const flagged = Array.from(latestByKey.entries()).filter(
+      ([, entry]) => entry.ind.status !== 'dentro_rango'
+    );
+
+    const priorityRank: Record<string, number> = {
+      valoracion_medica: 0,
+      elevado: 1,
+      cercano_limite: 2,
+      bajo: 3,
+      dentro_rango: 4,
+    };
+
+    return flagged
+      .sort((a, b) => (priorityRank[a[1].ind.status] ?? 9) - (priorityRank[b[1].ind.status] ?? 9))
+      .map(([key, entry]) => {
+        const known = PRIORITY_MARKERS.find(
+          (pm) =>
+            pm.key === key ||
+            entry.ind.name.toLowerCase().includes(pm.shortName.toLowerCase())
+        );
+        return {
+          key,
+          indicator: entry.ind,
+          date: entry.date,
+          reportNotes: entry.reportNotes,
+          knownMeta: known || null,
+        };
+      });
+  }, [labReports]);
+
   const resetCreateForm = () => {
     setEditingReport(null);
     setFormDate(getTodayKey());
@@ -502,7 +543,7 @@ export const ClinicalLabsModule: React.FC = () => {
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit border border-slate-200 dark:border-slate-800">
         {(
           [
-            ['prioritarios', 'Valores que debo mejorar (6)'],
+            ['prioritarios', `Valores a vigilar (${dynamicPriorityCards.length})`],
             ['expediente', `Expediente completo (${sortedReports.length})`],
             ['comparar', 'Gráficas y tendencias'],
           ] as const
@@ -522,157 +563,200 @@ export const ClinicalLabsModule: React.FC = () => {
         ))}
       </div>
 
-      {/* TAB 1: Valores que debo mejorar (Section 6) */}
+      {/* TAB 1: Valores a vigilar (100% dinámico según estudios del usuario) */}
       {subTab === 'prioritarios' && (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-            <div className="text-sm text-slate-600 dark:text-slate-300">
-              ¿Ya cuentas con resultados de <strong>TFGe (filtración glomerular estimada)</strong> o{' '}
-              <strong>relación albúmina/creatinina en orina</strong>?
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowRenalQuick((v) => !v)}
-              className="min-h-[40px] px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-100"
-            >
-              {showRenalQuick ? 'Ocultar formulario' : 'Registrar TFGe / Albúmina-Creatinina'}
-            </button>
-          </div>
-
-          {showRenalQuick && (
-            <form
-              onSubmit={handleSaveRenalComplementary}
-              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
-            >
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fecha</label>
-                <input type="date" value={renalDate} onChange={(e) => setRenalDate(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">TFGe (mL/min/1.73m²)</label>
-                <input type="number" step="0.1" value={tfgeVal} onChange={(e) => setTfgeVal(e.target.value)} placeholder="Ej. 62" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Albúmina/Creatinina (mg/g)</label>
-                <input type="number" step="0.1" value={acrVal} onChange={(e) => setAcrVal(e.target.value)} placeholder="Ej. 12" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
-              </div>
-              <button type="submit" className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
-                Guardar estudio renal
-              </button>
-            </form>
-          )}
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-            {PRIORITY_MARKERS.map((meta) => {
-              const history = getIndicatorHistory(meta.key);
-              const latest = history[history.length - 1];
-              const previous = history.length > 1 ? history[history.length - 2] : null;
-              const diff = latest && previous ? Number((latest.value - previous.value).toFixed(2)) : null;
-
-              const headerColor =
-                meta.priorityLevel === 'alta'
-                  ? 'text-red-700 dark:text-red-400'
-                  : meta.priorityLevel === 'seguimiento'
-                  ? 'text-orange-700 dark:text-orange-400'
-                  : 'text-amber-700 dark:text-amber-400';
-
-              const lineStroke =
-                meta.priorityLevel === 'alta'
-                  ? '#dc2626'
-                  : meta.priorityLevel === 'seguimiento'
-                  ? '#ea580c'
-                  : '#d97706';
-
-              return (
-                <article
-                  key={meta.key}
-                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 md:p-6 space-y-4"
+          {sortedReports.length === 0 ? (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+              <p className="text-base font-display font-bold text-slate-900 dark:text-white">
+                Tu expediente clínico está listo para empezar desde cero
+              </p>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+                Sube tus análisis clínicos en PDF o fotografía con el botón de arriba (o captúralos manualmente). Aquí aparecerán automáticamente los valores que estén fuera o cerca del límite de referencia.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <label className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
+                  <FileUp className="w-4 h-4" />
+                  <span>Subir mi primer estudio (PDF o foto)</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={handleDirectUpload}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className={`text-xs font-semibold ${headerColor}`}>{meta.statusLabel}</p>
-                      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mt-0.5">
-                        {meta.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Ref. laboratorio: {meta.labRef} · Meta clínica: {meta.clinicalTarget}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0 tabular-nums">
-                      <p className="text-2xl font-display font-bold text-slate-900 dark:text-white">
-                        {latest ? latest.value : '—'}{' '}
-                        <span className="text-xs font-normal text-slate-500">{meta.unit}</span>
-                      </p>
-                      {previous && diff !== null ? (
-                        <p className="text-xs text-slate-500 flex items-center justify-end gap-1 mt-0.5">
-                          {diff > 0 ? (
-                            <ArrowUpRight className="w-3.5 h-3.5 text-orange-600" />
-                          ) : (
-                            <ArrowDownRight className="w-3.5 h-3.5 text-emerald-600" />
-                          )}
-                          <span>
-                            Anterior: {previous.value} ({diff > 0 ? `+${diff}` : diff})
-                          </span>
-                        </p>
-                      ) : (
-                        <p className="text-xs text-slate-400 mt-0.5">{latest?.date || 'Sin registro'}</p>
-                      )}
-                    </div>
-                  </div>
+                  Capturar manualmente
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                <div className="text-sm text-slate-600 dark:text-slate-300">
+                  ¿Deseas registrar estudios renales complementarios (<strong>TFGe</strong> o{' '}
+                  <strong>albúmina/creatinina en orina</strong>)?
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRenalQuick((v) => !v)}
+                  className="min-h-[40px] px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-semibold hover:bg-emerald-100"
+                >
+                  {showRenalQuick ? 'Ocultar formulario' : 'Registrar TFGe / Albúmina-Creatinina'}
+                </button>
+              </div>
 
-                  {/* Mini historical chart */}
-                  <div className="h-28 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={history.length > 0 ? history : [{ date: '2026-11-26', value: 0, labRef: '', notes: '' }]}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#94a3b825" />
-                        <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                        <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" width={40} domain={['auto', 'auto']} />
-                        <Tooltip />
-                        <Line type="monotone" dataKey="value" stroke={lineStroke} strokeWidth={2.5} dot={{ r: 4 }} />
-                      </LineChart>
-                    </ResponsiveContainer>
+              {showRenalQuick && (
+                <form
+                  onSubmit={handleSaveRenalComplementary}
+                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end"
+                >
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Fecha</label>
+                    <input type="date" value={renalDate} onChange={(e) => setRenalDate(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm" />
                   </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">TFGe (mL/min/1.73m²)</label>
+                    <input type="number" step="0.1" value={tfgeVal} onChange={(e) => setTfgeVal(e.target.value)} placeholder="Ej. 85" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Albúmina/Creatinina (mg/g)</label>
+                    <input type="number" step="0.1" value={acrVal} onChange={(e) => setAcrVal(e.target.value)} placeholder="Ej. 12" className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm tabular-nums" />
+                  </div>
+                  <button type="submit" className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">
+                    Guardar estudio renal
+                  </button>
+                </form>
+              )}
 
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {meta.simpleExplanation}
+              {dynamicPriorityCards.length === 0 ? (
+                <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-6 text-center space-y-2">
+                  <p className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                    Todos los indicadores registrados están dentro de su rango de referencia
                   </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Puedes consultar el detalle completo en la pestaña «Expediente completo» o seguir subiendo nuevos análisis para comparar tendencias.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                  {dynamicPriorityCards.map(({ key, indicator, date, reportNotes, knownMeta }) => {
+                    const history = getIndicatorHistory(key);
+                    const latest = history[history.length - 1];
+                    const previous = history.length > 1 ? history[history.length - 2] : null;
+                    const diff = latest && previous ? Number((latest.value - previous.value).toFixed(2)) : null;
+                    const disp = getLabStatusDisplay(indicator.status);
 
-                  {meta.disclaimerNote && (
-                    <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 p-3 flex items-start gap-2 text-xs text-red-800 dark:text-red-200">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{meta.disclaimerNote}</span>
-                    </div>
-                  )}
+                    const lineStroke =
+                      indicator.status === 'valoracion_medica'
+                        ? '#dc2626'
+                        : indicator.status === 'elevado'
+                        ? '#ea580c'
+                        : '#d97706';
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                    <div className="space-y-1.5">
-                      <p className="font-semibold text-slate-800 dark:text-slate-200">
-                        Posibles factores (no es diagnóstico)
-                      </p>
-                      <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
-                        {meta.possibleCauses.map((c) => (
-                          <li key={c}>{c}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div className="space-y-1.5">
-                      <p className="font-semibold text-slate-800 dark:text-slate-200">Recomendaciones prácticas</p>
-                      <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
-                        {meta.recommendations.map((rec) => (
-                          <li key={rec}>{rec}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
+                    return (
+                      <article
+                        key={key}
+                        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 md:p-6 space-y-4"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <p className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</p>
+                            <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mt-0.5">
+                              {indicator.name}
+                            </h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              Ref. laboratorio: {indicator.labRefText || knownMeta?.labRef || 'Según reporte'}
+                              {knownMeta?.clinicalTarget ? ` · Meta clínica: ${knownMeta.clinicalTarget}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <p className="text-2xl font-display font-bold text-slate-900 dark:text-white">
+                              {indicator.numericValue !== undefined ? indicator.numericValue : indicator.textValue || '—'}{' '}
+                              <span className="text-xs font-normal text-slate-500">{indicator.unit}</span>
+                            </p>
+                            {previous && diff !== null ? (
+                              <p className="text-xs text-slate-500 flex items-center justify-end gap-1 mt-0.5">
+                                {diff > 0 ? (
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-orange-600" />
+                                ) : (
+                                  <ArrowDownRight className="w-3.5 h-3.5 text-emerald-600" />
+                                )}
+                                <span>
+                                  Anterior: {previous.value} ({diff > 0 ? `+${diff}` : diff})
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-400 mt-0.5">{date}</p>
+                            )}
+                          </div>
+                        </div>
 
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>Próxima revisión sugerida: {meta.nextReviewWindow}</span>
-                    {latest?.notes && <span className="truncate max-w-xs">Nota: {latest.notes}</span>}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                        {history.length > 0 && (
+                          <div className="h-28 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <LineChart data={history}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b825" />
+                                <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="#94a3b8" />
+                                <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" width={40} domain={['auto', 'auto']} />
+                                <Tooltip />
+                                <Line type="monotone" dataKey="value" stroke={lineStroke} strokeWidth={2.5} dot={{ r: 4 }} />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                        )}
+
+                        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {indicator.clinicalNote ||
+                            knownMeta?.simpleExplanation ||
+                            'Valor fuera o cercano al rango de referencia del laboratorio. Revísalo directamente con tu médico para definir el seguimiento adecuado.'}
+                        </p>
+
+                        {knownMeta?.disclaimerNote && (
+                          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 p-3 flex items-start gap-2 text-xs text-red-800 dark:text-red-200">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>{knownMeta.disclaimerNote}</span>
+                          </div>
+                        )}
+
+                        {knownMeta && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                            <div className="space-y-1.5">
+                              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                                Posibles factores (no es diagnóstico)
+                              </p>
+                              <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
+                                {knownMeta.possibleCauses.map((c) => (
+                                  <li key={c}>{c}</li>
+                                ))}
+                              </ul>
+                            </div>
+                            <div className="space-y-1.5">
+                              <p className="font-semibold text-slate-800 dark:text-slate-200">Recomendaciones prácticas</p>
+                              <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc pl-4">
+                                {knownMeta.recommendations.map((rec) => (
+                                  <li key={rec}>{rec}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span>Próxima revisión sugerida: {knownMeta?.nextReviewWindow || 'Según indicación médica'}</span>
+                          {reportNotes && <span className="truncate max-w-xs">Nota: {reportNotes}</span>}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -697,92 +781,103 @@ export const ClinicalLabsModule: React.FC = () => {
           </div>
 
           <div className="space-y-5">
-            {sortedReports
-              .filter((r) => selectedCategory === 'Todas' || r.category === selectedCategory)
-              .map((report) => (
-                <section
-                  key={report.id}
-                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
-                >
-                  <div className="p-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                        {report.category}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {report.date} · {report.labName} · {report.fasting ? 'En ayunas' : 'Sin ayuno'}
-                        {report.attachmentName ? ` · Adjunto: ${report.attachmentName}` : ''}
-                      </p>
+            {sortedReports.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Todavía no tienes estudios guardados
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Usa «Subir PDF o foto» o «Capturar manualmente» para agregar tu primer análisis clínico.
+                </p>
+              </div>
+            ) : (
+              sortedReports
+                .filter((r) => selectedCategory === 'Todas' || r.category === selectedCategory)
+                .map((report) => (
+                  <section
+                    key={report.id}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
+                  >
+                    <div className="p-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800">
+                      <div>
+                        <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+                          {report.category}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {report.date} · {report.labName} · {report.fasting ? 'En ayunas' : 'Sin ayuno'}
+                          {report.attachmentName ? ` · Adjunto: ${report.attachmentName}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(report)}
+                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          Editar / Notas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTargetId(report.id)}
+                          aria-label="Eliminar estudio"
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(report)}
-                        className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        Editar / Notas
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTargetId(report.id)}
-                        aria-label="Eliminar estudio"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400 text-left">
-                          <th className="py-2.5 px-4 font-semibold">Indicador</th>
-                          <th className="py-2.5 px-4 font-semibold text-right">Resultado</th>
-                          <th className="py-2.5 px-4 font-semibold">Referencia Lab</th>
-                          <th className="py-2.5 px-4 font-semibold">Clasificación orientativa</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {report.indicators.map((ind, idx) => {
-                          const disp = getLabStatusDisplay(ind.status);
-                          return (
-                            <tr key={`${report.id}-${ind.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                              <td className="py-2.5 px-4">
-                                <p className="font-medium text-slate-900 dark:text-slate-100">{ind.name}</p>
-                                {ind.clinicalNote && (
-                                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
-                                    {ind.clinicalNote}
-                                  </p>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                                {ind.numericValue !== undefined ? ind.numericValue : ind.textValue}{' '}
-                                <span className="text-xs font-sans font-normal text-slate-500">{ind.unit}</span>
-                              </td>
-                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
-                                <div>{ind.labRefText}</div>
-                                {ind.clinicalRefText && (
-                                  <div className="text-amber-700 dark:text-amber-400 mt-0.5">{ind.clinicalRefText}</div>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <span className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {report.medicalNotes && (
-                    <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
-                      <strong>Observaciones médicas:</strong> {report.medicalNotes}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400 text-left">
+                            <th className="py-2.5 px-4 font-semibold">Indicador</th>
+                            <th className="py-2.5 px-4 font-semibold text-right">Resultado</th>
+                            <th className="py-2.5 px-4 font-semibold">Referencia Lab</th>
+                            <th className="py-2.5 px-4 font-semibold">Clasificación orientativa</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {report.indicators.map((ind, idx) => {
+                            const disp = getLabStatusDisplay(ind.status);
+                            return (
+                              <tr key={`${report.id}-${ind.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                <td className="py-2.5 px-4">
+                                  <p className="font-medium text-slate-900 dark:text-slate-100">{ind.name}</p>
+                                  {ind.clinicalNote && (
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
+                                      {ind.clinicalNote}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                  {ind.numericValue !== undefined ? ind.numericValue : ind.textValue}{' '}
+                                  <span className="text-xs font-sans font-normal text-slate-500">{ind.unit}</span>
+                                </td>
+                                <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
+                                  <div>{ind.labRefText}</div>
+                                  {ind.clinicalRefText && (
+                                    <div className="text-amber-700 dark:text-amber-400 mt-0.5">{ind.clinicalRefText}</div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  <span className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                  )}
-                </section>
-              ))}
+
+                    {report.medicalNotes && (
+                      <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+                        <strong>Observaciones médicas:</strong> {report.medicalNotes}
+                      </div>
+                    )}
+                  </section>
+                ))
+            )}
           </div>
         </div>
       )}
@@ -790,39 +885,56 @@ export const ClinicalLabsModule: React.FC = () => {
       {/* TAB 3: Gráficas históricas y comparación */}
       {subTab === 'comparar' && (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-                Evolución histórica por indicador
-              </h2>
+          {comparableKeys.length === 0 ? (
+            <div className="py-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Aún no hay indicadores numéricos para graficar
+              </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Selecciona cualquier parámetro para ver su tendencia en el tiempo conforme registres nuevos estudios.
+                Sube o captura tus estudios clínicos para visualizar aquí su evolución en el tiempo.
               </p>
             </div>
-            <select
-              value={selectedTrendKey}
-              onChange={(e) => setSelectedTrendKey(e.target.value)}
-              className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-medium"
-            >
-              {comparableKeys.map((k) => (
-                <option key={k.key} value={k.key}>
-                  {k.name} ({k.unit || 'valor'})
-                </option>
-              ))}
-            </select>
-          </div>
+          ) : (
+            <>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
+                    Evolución histórica por indicador
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Selecciona cualquier parámetro para ver su tendencia en el tiempo conforme registres nuevos estudios.
+                  </p>
+                </div>
+                <select
+                  value={comparableKeys.some((k) => k.key === selectedTrendKey) ? selectedTrendKey : comparableKeys[0].key}
+                  onChange={(e) => setSelectedTrendKey(e.target.value)}
+                  className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-medium"
+                >
+                  {comparableKeys.map((k) => (
+                    <option key={k.key} value={k.key}>
+                      {k.name} ({k.unit || 'valor'})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={getIndicatorHistory(selectedTrendKey)}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b830" />
-                <XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 12 }} />
-                <YAxis stroke="#64748b" tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
-                <Tooltip />
-                <Line type="monotone" dataKey="value" name="Resultado" stroke="#059669" strokeWidth={3} dot={{ r: 5 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={getIndicatorHistory(
+                      comparableKeys.some((k) => k.key === selectedTrendKey) ? selectedTrendKey : comparableKeys[0].key
+                    )}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#94a3b830" />
+                    <XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 12 }} />
+                    <YAxis stroke="#64748b" tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
+                    <Tooltip />
+                    <Line type="monotone" dataKey="value" name="Resultado" stroke="#059669" strokeWidth={3} dot={{ r: 5 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          )}
         </div>
       )}
 

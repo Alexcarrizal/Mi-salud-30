@@ -55,7 +55,7 @@ export const AssistantModule: React.FC = () => {
   const contextPayload = useMemo(() => {
     const tz = profile?.timezone || 'America/Mexico_City';
     const todayKey = getTodayKey(tz);
-    const bmi = profile ? calculateBMI(profile.currentWeightKg, profile.heightCm) : 30.85;
+    const bmi = profile ? calculateBMI(profile.currentWeightKg, profile.heightCm) : 0;
 
     const todayWater = hydrationLogs
       .filter((l) => l.dateKey === todayKey)
