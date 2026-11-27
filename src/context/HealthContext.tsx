@@ -235,13 +235,33 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const retrySync = useCallback(() => {
     setSyncError(null);
-    setSyncNonce((n) => n + 1);
+    if (auth.currentUser) {
+      auth.currentUser
+        .getIdToken(true)
+        .catch(() => undefined)
+        .finally(() => setSyncNonce((n) => n + 1));
+    } else {
+      setSyncNonce((n) => n + 1);
+    }
   }, []);
 
   // Seed initial user profile & clinical dataset on first verified login (per-collection idempotent chunks <= 5 writes)
   const ensureUserInitialized = useCallback(async (fbUser: User) => {
     const userRef = doc(db, 'users', fbUser.uid);
     const uid = fbUser.uid;
+
+    // Ensure the active JWT carries email_verified=true (reload() alone does not refresh the ID token)
+    try {
+      const activeUser = auth.currentUser || fbUser;
+      if (typeof activeUser.getIdTokenResult === 'function') {
+        const tokenResult = await activeUser.getIdTokenResult();
+        if (activeUser.emailVerified && tokenResult.claims.email_verified !== true) {
+          await activeUser.getIdToken(true);
+        }
+      }
+    } catch {
+      // continue even if token inspection fails
+    }
 
     const runStep = async <T,>(step: string, fn: () => Promise<T>): Promise<T> => {
       try {
@@ -590,7 +610,11 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const checkVerificationStatus = async (): Promise<boolean> => {
     if (!auth.currentUser) return false;
     await reload(auth.currentUser);
-    setUser(auth.currentUser ? ({ ...auth.currentUser } as User) : null);
+    if (auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
+    }
+    setUser(auth.currentUser);
+    setSyncNonce((n) => n + 1);
     return Boolean(auth.currentUser?.emailVerified);
   };
 

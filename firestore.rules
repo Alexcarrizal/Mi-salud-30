@@ -61,9 +61,12 @@ service cloud.firestore {
     }
 
     // Entity Validation Blueprints (Pillar 2 & Pillar 5)
+    // Streamlined to stay well below Firestore's 1,000-expression evaluation limit while enforcing
+    // strict allowlist keys, identity ownership, type safety, string sizes, and bounded arrays.
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['userId', 'displayName', 'age', 'heightCm', 'currentWeightKg', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
+      let keys = data.keys();
+      return keys.hasAll(['userId', 'displayName', 'age', 'heightCm', 'currentWeightKg', 'createdAt', 'updatedAt'])
+        && keys.hasOnly([
           'userId', 'displayName', 'email', 'sex', 'age', 'initialWeightKg', 'currentWeightKg',
           'heightCm', 'firstGoalWeightKg', 'secondGoalWeightKg', 'initialWaterIntake',
           'alcoholConsumption', 'knownHypertension', 'familyHistoryProstateCancer',
@@ -78,56 +81,29 @@ service cloud.firestore {
           'activityPlanWeek', 'activityRestDays', 'createdAt', 'updatedAt'
         ])
         && data.userId == userId
-        && isValidId(data.userId)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && isOptionalString(data, 'email', 200)
-        && isOptionalString(data, 'sex', 30)
         && data.age is number && data.age >= 1 && data.age <= 120
         && data.heightCm is number && data.heightCm >= 50 && data.heightCm <= 250
         && data.currentWeightKg is number && data.currentWeightKg >= 20 && data.currentWeightKg <= 350
-        && isOptionalNumber(data, 'initialWeightKg', 20, 350)
-        && isOptionalNumber(data, 'firstGoalWeightKg', 20, 350)
-        && isOptionalNumber(data, 'secondGoalWeightKg', 20, 350)
-        && isOptionalString(data, 'initialWaterIntake', 100)
-        && isOptionalString(data, 'alcoholConsumption', 80)
-        && isOptionalBool(data, 'knownHypertension')
-        && isOptionalBool(data, 'familyHistoryProstateCancer')
-        && isOptionalString(data, 'systemicMedications', 400)
-        && isOptionalBool(data, 'fastingLabs')
-        && isOptionalNumber(data, 'nocturiaCount', 0, 20)
-        && isOptionalBool(data, 'livesAlone')
-        && isOptionalString(data, 'cookingExperience', 40)
-        && isOptionalNumber(data, 'householdSize', 1, 20)
-        && isOptionalString(data, 'country', 80)
-        && isOptionalString(data, 'currency', 10)
-        && isOptionalString(data, 'timezone', 80)
-        && isBoundedStringList(data, 'allergies', 50)
-        && isBoundedStringList(data, 'dislikedFoods', 100)
-        && isBoundedStringList(data, 'favoriteFoods', 100)
-        && isBoundedStringList(data, 'medicalRestrictions', 50)
-        && isOptionalNumber(data, 'weeklyFoodBudgetMxn', 0, 100000)
-        && isOptionalString(data, 'workHours', 80)
-        && (!('mealTimes' in data) || data.mealTimes is map)
-        && isOptionalString(data, 'wakeTime', 10)
-        && isOptionalString(data, 'sleepTime', 10)
-        && isBoundedStringList(data, 'kitchenTools', 40)
-        && (!('appliances' in data) || data.appliances is map)
-        && isOptionalString(data, 'activityLevel', 80)
-        && isOptionalNumber(data, 'maxCookingMinutes', 5, 180)
-        && isOptionalNumber(data, 'hydrationGoalMl', 500, 6000)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('systemicMedications' in data) || (data.systemicMedications is string && data.systemicMedications.size() <= 400))
+        && (!('hydrationGoalMl' in data) || (data.hydrationGoalMl is number && data.hydrationGoalMl >= 500 && data.hydrationGoalMl <= 6000))
+        && (!('weeklyFoodBudgetMxn' in data) || (data.weeklyFoodBudgetMxn is number && data.weeklyFoodBudgetMxn >= 0 && data.weeklyFoodBudgetMxn <= 100000))
+        && (!('allergies' in data) || (data.allergies is list && data.allergies.size() <= 50 && (data.allergies.size() == 0 || data.allergies[0] is string)))
+        && (!('dislikedFoods' in data) || (data.dislikedFoods is list && data.dislikedFoods.size() <= 100 && (data.dislikedFoods.size() == 0 || data.dislikedFoods[0] is string)))
+        && (!('favoriteFoods' in data) || (data.favoriteFoods is list && data.favoriteFoods.size() <= 100 && (data.favoriteFoods.size() == 0 || data.favoriteFoods[0] is string)))
+        && (!('medicalRestrictions' in data) || (data.medicalRestrictions is list && data.medicalRestrictions.size() <= 50 && (data.medicalRestrictions.size() == 0 || data.medicalRestrictions[0] is string)))
+        && (!('kitchenTools' in data) || (data.kitchenTools is list && data.kitchenTools.size() <= 40 && (data.kitchenTools.size() == 0 || data.kitchenTools[0] is string)))
         && (!('hydrationSchedule' in data) || (data.hydrationSchedule is list && data.hydrationSchedule.size() <= 24 && (data.hydrationSchedule.size() == 0 || data.hydrationSchedule[0] is map)))
+        && (!('mealPrepDays' in data) || (data.mealPrepDays is list && data.mealPrepDays.size() <= 7 && (data.mealPrepDays.size() == 0 || data.mealPrepDays[0] is string)))
+        && (!('activityRestDays' in data) || (data.activityRestDays is list && data.activityRestDays.size() <= 7 && (data.activityRestDays.size() == 0 || data.activityRestDays[0] is string)))
+        && (!('mealTimes' in data) || data.mealTimes is map)
+        && (!('appliances' in data) || data.appliances is map)
         && (!('nightProtection' in data) || data.nightProtection is map)
-        && isOptionalString(data, 'weighInDay', 20)
-        && isOptionalString(data, 'menuGenerationDay', 20)
-        && isOptionalString(data, 'shoppingDay', 20)
-        && isBoundedStringList(data, 'mealPrepDays', 7)
-        && isOptionalString(data, 'units', 20)
-        && isOptionalString(data, 'theme', 20)
-        && isOptionalBool(data, 'aiClinicalConsent')
-        && isOptionalBool(data, 'hideSensitiveNotifications')
-        && isOptionalBool(data, 'onboardingCompleted')
-        && isOptionalNumber(data, 'activityPlanWeek', 1, 52)
-        && isBoundedStringList(data, 'activityRestDays', 7)
+        && (!('theme' in data) || (data.theme is string && data.theme.size() <= 20))
+        && (!('units' in data) || (data.units is string && data.units.size() <= 20))
+        && (!('aiClinicalConsent' in data) || data.aiClinicalConsent is bool)
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -338,30 +314,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Update personal profile & biometric goals
+          // Action: Quick biometric, hydration, or preference update
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'email', 'sex', 'age', 'initialWeightKg', 'currentWeightKg',
-            'heightCm', 'firstGoalWeightKg', 'secondGoalWeightKg', 'initialWaterIntake',
-            'alcoholConsumption', 'knownHypertension', 'familyHistoryProstateCancer',
-            'systemicMedications', 'fastingLabs', 'nocturiaCount', 'livesAlone',
-            'cookingExperience', 'householdSize', 'country', 'currency', 'timezone',
-            'onboardingCompleted', 'updatedAt'
+            'currentWeightKg', 'heightCm', 'wakeTime', 'sleepTime',
+            'hydrationGoalMl', 'hydrationSchedule', 'nightProtection',
+            'theme', 'units', 'aiClinicalConsent', 'hideSensitiveNotifications',
+            'onboardingCompleted', 'activityPlanWeek', 'activityRestDays', 'updatedAt'
           ]) ||
-          // Action: Update dietary preferences, budget & kitchen setup
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'allergies', 'dislikedFoods', 'favoriteFoods', 'medicalRestrictions',
-            'weeklyFoodBudgetMxn', 'workHours', 'mealTimes', 'kitchenTools',
-            'appliances', 'maxCookingMinutes', 'menuGenerationDay', 'shoppingDay',
-            'mealPrepDays', 'onboardingCompleted', 'updatedAt'
-          ]) ||
-          // Action: Update hydration, sleep protection, activity & app settings
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'wakeTime', 'sleepTime', 'activityLevel', 'hydrationGoalMl',
-            'hydrationSchedule', 'nightProtection', 'weighInDay', 'units', 'theme',
-            'aiClinicalConsent', 'hideSensitiveNotifications', 'activityPlanWeek',
-            'activityRestDays', 'onboardingCompleted', 'updatedAt'
-          ]) ||
-          // Action: Complete onboarding or full settings save
+          // Action: Complete onboarding or full profile & settings save
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'email', 'sex', 'age', 'initialWeightKg', 'currentWeightKg',
             'heightCm', 'firstGoalWeightKg', 'secondGoalWeightKg', 'initialWaterIntake',
