@@ -26,23 +26,32 @@ export const AuthGate: React.FC = () => {
   const [showPrivacy, setShowPrivacy] = useState(false);
 
   const mapAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('auth/operation-not-allowed')) {
-      return 'El acceso con correo y contraseña aún no está habilitado en tu consola de Firebase. Usa "Continuar con Google" o habilita "Correo electrónico/contraseña" en Firebase Console > Authentication > Sign-in method.';
+    const combined = `${code} ${msg}`;
+    if (combined.includes('auth/unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'tu dominio';
+      return `El dominio "${host}" aún no está autorizado en Firebase. Agrégalo en Firebase Console > Authentication > Settings > Authorized domains.`;
     }
-    if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
+    if (combined.includes('auth/popup-blocked')) {
+      return 'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio e inténtalo de nuevo.';
+    }
+    if (combined.includes('auth/operation-not-allowed')) {
+      return 'Este método de acceso aún no está habilitado en tu consola de Firebase (Authentication > Sign-in method).';
+    }
+    if (combined.includes('auth/invalid-credential') || combined.includes('auth/wrong-password') || combined.includes('auth/user-not-found')) {
       return 'Correo o contraseña incorrectos. Verifica tus datos o usa "Recuperar contraseña".';
     }
-    if (msg.includes('auth/email-already-in-use')) {
+    if (combined.includes('auth/email-already-in-use')) {
       return 'Este correo ya tiene una cuenta registrada. Inicia sesión o recupera tu contraseña.';
     }
-    if (msg.includes('auth/weak-password')) {
+    if (combined.includes('auth/weak-password')) {
       return 'Usa una contraseña de al menos 6 caracteres.';
     }
-    if (msg.includes('auth/popup-closed-by-user')) {
+    if (combined.includes('auth/popup-closed-by-user') || combined.includes('auth/cancelled-popup-request')) {
       return 'Se cerró la ventana de Google antes de completar el inicio de sesión.';
     }
-    return 'No se pudo completar la operación. Verifica tu conexión e inténtalo nuevamente.';
+    return `No se pudo completar el inicio de sesión (${code || 'verifica tu conexión e inténtalo nuevamente'}).`;
   };
 
   const handleGoogle = async () => {
@@ -205,8 +214,14 @@ export const AuthGate: React.FC = () => {
               <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="currentColor" d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.48-1.71 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.88s2.59-5.88 5.76-5.88c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.78 4.14 14.68 3.2 12.17 3.2 7.21 3.2 3.2 7.22 3.2 12.18s4.01 8.98 8.97 8.98c5.18 0 8.61-3.64 8.61-8.77 0-.59-.07-1.04-.15-1.29z"/>
               </svg>
-              <span>Continuar con Google</span>
+              <span>{busy ? 'Abriendo Google...' : 'Continuar con Google'}</span>
             </button>
+
+            {error && (
+              <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 leading-relaxed">
+                {error}
+              </div>
+            )}
 
             <div className="relative flex items-center">
               <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />

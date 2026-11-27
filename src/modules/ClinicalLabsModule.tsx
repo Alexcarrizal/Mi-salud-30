@@ -65,6 +65,7 @@ export const ClinicalLabsModule: React.FC = () => {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrNotice, setOcrNotice] = useState('');
   const [ocrError, setOcrError] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Quick renal follow-up form (TFGe + Albúmina/Creatinina)
@@ -116,7 +117,7 @@ export const ClinicalLabsModule: React.FC = () => {
     return Array.from(map.values());
   }, [labReports]);
 
-  const openCreateModal = () => {
+  const resetCreateForm = () => {
     setEditingReport(null);
     setFormDate(getTodayKey());
     setFormLabName('');
@@ -127,6 +128,7 @@ export const ClinicalLabsModule: React.FC = () => {
     setFormAttachmentName('');
     setOcrNotice('');
     setOcrError('');
+    setSaveError('');
     setFormIndicators([
       {
         key: 'indicador_1',
@@ -138,6 +140,10 @@ export const ClinicalLabsModule: React.FC = () => {
         status: 'dentro_rango',
       },
     ]);
+  };
+
+  const openCreateModal = () => {
+    resetCreateForm();
     setShowAddModal(true);
   };
 
@@ -152,83 +158,138 @@ export const ClinicalLabsModule: React.FC = () => {
     setFormAttachmentName(rep.attachmentName || '');
     setOcrNotice('');
     setOcrError('');
+    setSaveError('');
     setFormIndicators(rep.indicators);
     setShowAddModal(true);
   };
 
-  const handleFileOCR = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const prepareFilePayload = async (file: File): Promise<{ base64: string; mimeType: string }> => {
+    // Compress large camera photos so the JSON payload fits comfortably inside Vercel serverless limits
+    if (file.type.startsWith('image/') && file.size > 1.2 * 1024 * 1024) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+        reader.readAsDataURL(file);
+      });
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('No se pudo procesar la fotografía.'));
+        image.src = dataUrl;
+      });
+      const maxDim = 1800;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        return {
+          base64: compressed.includes(',') ? compressed.split(',')[1] : compressed,
+          mimeType: 'image/jpeg',
+        };
+      }
+    }
+
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        resolve(res.includes(',') ? res.split(',')[1] : res);
+      };
+      reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+      reader.readAsDataURL(file);
+    });
+    return { base64, mimeType: file.type };
+  };
+
+  const processSelectedLabFile = async (file: File) => {
     setOcrError('');
     setOcrNotice('');
+    setSaveError('');
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
     if (!allowed.includes(file.type)) {
       setOcrError('Sube una fotografía JPG, PNG, WebP o un archivo PDF.');
       return;
     }
-    if (file.size > 6 * 1024 * 1024) {
-      setOcrError('El archivo supera los 6 MB. Comprímelo o toma una foto más ligera.');
+    const maxBytes = file.type === 'application/pdf' ? 3.2 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setOcrError(
+        file.type === 'application/pdf'
+          ? 'El PDF supera los 3.2 MB. Comprímelo o toma una foto clara de cada hoja.'
+          : 'La imagen es demasiado grande. Intenta con una foto menor a 10 MB.'
+      );
       return;
     }
 
     setOcrLoading(true);
-    setFormAttachmentName(file.name);
+    setFormAttachmentName(file.name.slice(0, 200));
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const res = String(reader.result || '');
-          resolve(res.includes(',') ? res.split(',')[1] : res);
-        };
-        reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-        reader.readAsDataURL(file);
-      });
+      const { base64, mimeType } = await prepareFilePayload(file);
 
       const resp = await authedFetch('/api/ai/extract-lab', {
         method: 'POST',
-        body: JSON.stringify({ fileBase64: base64, mimeType: file.type }),
+        body: JSON.stringify({ fileBase64: base64, mimeType }),
       });
-      const data = await resp.json();
+
+      const rawText = await resp.text();
+      let data: { error?: string; extracted?: Record<string, unknown> } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (resp.status === 413) {
+          throw new Error('El archivo es demasiado pesado para procesarlo. Comprime el PDF o toma una foto más ligera.');
+        }
+        throw new Error('El servidor no pudo leer el documento. Puedes ingresar los valores manualmente abajo.');
+      }
+
       if (!resp.ok) throw new Error(data.error || 'No se pudo extraer el estudio.');
 
-      const ext = data.extracted;
+      const ext = (data.extracted || {}) as {
+        date?: string;
+        labName?: string;
+        category?: string;
+        fasting?: boolean;
+        indicators?: Array<{
+          name: string;
+          numericValue?: number;
+          textValue?: string;
+          unit?: string;
+          labRefText?: string;
+          labMin?: number;
+          labMax?: number;
+        }>;
+      };
       if (ext.date && /^\d{4}-\d{2}-\d{2}$/.test(ext.date)) setFormDate(ext.date);
       if (ext.labName) setFormLabName(ext.labName);
       if (ext.category) setFormCategory(ext.category);
       if (typeof ext.fasting === 'boolean') setFormFasting(ext.fasting);
       if (Array.isArray(ext.indicators) && ext.indicators.length > 0) {
-        const mapped: LabIndicator[] = ext.indicators.map(
-          (item: {
-            name: string;
-            numericValue?: number;
-            textValue?: string;
-            unit?: string;
-            labRefText?: string;
-            labMin?: number;
-            labMax?: number;
-          }) => {
-            const key = item.name
-              .toLowerCase()
-              .normalize('NFD')
-              .replace(/[\u0300-\u036f]/g, '')
-              .replace(/[^a-z0-9]+/g, '_')
-              .replace(/^_|_$/g, '');
-            const base: Partial<LabIndicator> = {
-              key: key || 'indicador',
-              name: item.name,
-              numericValue: typeof item.numericValue === 'number' ? item.numericValue : undefined,
-              textValue: item.textValue || undefined,
-              unit: item.unit || '',
-              labRefText: item.labRefText || '',
-              labMin: typeof item.labMin === 'number' ? item.labMin : undefined,
-              labMax: typeof item.labMax === 'number' ? item.labMax : undefined,
-            };
-            return {
-              ...base,
-              status: classifyLabIndicator(base),
-            } as LabIndicator;
-          }
-        );
+        const mapped: LabIndicator[] = ext.indicators.slice(0, 60).map((item) => {
+          const key = item.name
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_|_$/g, '');
+          const base: Partial<LabIndicator> = {
+            key: key || 'indicador',
+            name: item.name,
+            numericValue: typeof item.numericValue === 'number' ? item.numericValue : undefined,
+            textValue: item.textValue || undefined,
+            unit: item.unit || '',
+            labRefText: item.labRefText || '',
+            labMin: typeof item.labMin === 'number' ? item.labMin : undefined,
+            labMax: typeof item.labMax === 'number' ? item.labMax : undefined,
+          };
+          return {
+            ...base,
+            status: classifyLabIndicator(base),
+          } as LabIndicator;
+        });
         setFormIndicators(mapped);
         setOcrNotice(
           'Valores extraídos automáticamente. Revisa cada cifra y rango de referencia antes de confirmar y guardar.'
@@ -240,14 +301,31 @@ export const ClinicalLabsModule: React.FC = () => {
       setOcrError(err instanceof Error ? err.message : 'Error al procesar el documento.');
     } finally {
       setOcrLoading(false);
-      e.target.value = '';
     }
+  };
+
+  const handleFileOCR = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processSelectedLabFile(file);
+  };
+
+  const handleDirectUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    resetCreateForm();
+    setShowAddModal(true);
+    await processSelectedLabFile(file);
   };
 
   const handleSaveReport = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError('');
     const cleaned = formIndicators
       .filter((i) => i.name.trim().length > 0)
+      .slice(0, 60)
       .map((i) => ({
         ...i,
         key:
@@ -259,19 +337,24 @@ export const ClinicalLabsModule: React.FC = () => {
             .replace(/[^a-z0-9]+/g, '_'),
         status: classifyLabIndicator({ ...i, status: i.status }),
       }));
-    if (cleaned.length === 0) return;
+    if (cleaned.length === 0) {
+      setSaveError('Agrega al menos un indicador con nombre y valor antes de guardar.');
+      return;
+    }
 
     setSaving(true);
     try {
-      const finalCategory = formCategory === 'Otro estudio' && formCustomCategory.trim() ? formCustomCategory.trim() : formCategory;
+      const finalCategory = (
+        formCategory === 'Otro estudio' && formCustomCategory.trim() ? formCustomCategory.trim() : formCategory
+      ).slice(0, 80);
       const payload = {
         date: formDate,
-        labName: formLabName.trim() || 'Laboratorio clínico',
+        labName: (formLabName.trim() || 'Laboratorio clínico').slice(0, 160),
         category: finalCategory,
         fasting: formFasting,
         indicators: cleaned,
-        medicalNotes: formNotes.trim(),
-        attachmentName: formAttachmentName || undefined,
+        medicalNotes: formNotes.trim().slice(0, 2000),
+        attachmentName: formAttachmentName ? formAttachmentName.slice(0, 200) : undefined,
       };
       if (editingReport) {
         await updateLabReport(editingReport.id, payload);
@@ -279,6 +362,9 @@ export const ClinicalLabsModule: React.FC = () => {
         await addLabReport(payload);
       }
       setShowAddModal(false);
+    } catch (err) {
+      console.error('Error saving lab report:', err);
+      setSaveError('No se pudo guardar el estudio en la nube. Verifica tu conexión e intenta de nuevo.');
     } finally {
       setSaving(false);
     }
@@ -325,7 +411,15 @@ export const ClinicalLabsModule: React.FC = () => {
     setShowRenalQuick(false);
   };
 
-  if (!profile) return null;
+  if (!profile) {
+    return (
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center">
+        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+          Cargando tu expediente de análisis clínicos...
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -363,6 +457,43 @@ export const ClinicalLabsModule: React.FC = () => {
           >
             <Plus className="w-4 h-4" />
             <span>Registrar análisis / Subir PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Prominent One-Click Upload / Manual Entry Card */}
+      <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <FileUp className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+              Sube tus análisis clínicos en PDF o fotografía
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+              Adjunta tu estudio de laboratorio (PDF, JPG, PNG o WebP) para extraer los valores automáticamente y confirmarlos antes de guardar, o captúralos manualmente.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap">
+            <FileUp className="w-4 h-4" />
+            <span>Subir PDF o foto</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              onChange={handleDirectUpload}
+              className="hidden"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="min-h-[44px] px-4 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-sm font-semibold hover:bg-emerald-100/60 dark:hover:bg-emerald-950/60 flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Capturar manualmente</span>
           </button>
         </div>
       </div>
@@ -885,6 +1016,12 @@ export const ClinicalLabsModule: React.FC = () => {
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-sm"
                 />
               </div>
+
+              {saveError && (
+                <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+                  {saveError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button

@@ -78,6 +78,8 @@ const AppShell: React.FC = () => {
     user,
     authLoading,
     dataLoading,
+    syncError,
+    retrySync,
     needsEmailVerification,
     profile,
     saveProfile,
@@ -361,6 +363,19 @@ const AppShell: React.FC = () => {
         </header>
 
         <OfflineIndicator />
+
+        {syncError && (
+          <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 no-print">
+            <span>{syncError}</span>
+            <button
+              type="button"
+              onClick={retrySync}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
 
         {/* Main Content Area */}
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 pb-24 lg:pb-10">

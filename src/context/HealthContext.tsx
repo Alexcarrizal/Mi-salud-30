@@ -18,6 +18,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -59,6 +60,8 @@ interface HealthContextValue {
   user: User | null;
   authLoading: boolean;
   dataLoading: boolean;
+  syncError: string | null;
+  retrySync: () => void;
   needsEmailVerification: boolean;
   profile: UserProfile | null;
   labReports: LabReport[];
@@ -117,18 +120,55 @@ const HealthContext = createContext<HealthContextValue | null>(null);
 
 const CACHE_PREFIX = 'misalud360_cache_v1_';
 
-function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) out[k] = v;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function deepCleanValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => deepCleanValue(item));
   }
-  return out;
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = deepCleanValue(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  return deepCleanValue(obj) as Record<string, unknown>;
+}
+
+const MAX_BATCH_OPS = 8;
+
+async function commitChunkedSets(
+  entries: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>
+): Promise<void> {
+  for (let i = 0; i < entries.length; i += MAX_BATCH_OPS) {
+    const chunk = entries.slice(i, i + MAX_BATCH_OPS);
+    const batch = writeBatch(db);
+    for (const entry of chunk) {
+      batch.set(entry.ref, entry.data);
+    }
+    await batch.commit();
+  }
 }
 
 export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncNonce, setSyncNonce] = useState(0);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [labReports, setLabReports] = useState<LabReport[]>([]);
   const [hydrationLogs, setHydrationLogs] = useState<HydrationLog[]>([]);
@@ -181,17 +221,23 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsub();
   }, []);
 
-  // Seed initial user profile & clinical dataset on first verified login
+  const retrySync = useCallback(() => {
+    setSyncError(null);
+    setSyncNonce((n) => n + 1);
+  }, []);
+
+  // Seed initial user profile & clinical dataset on first verified login (chunked <= 8 writes/batch for Firestore rules limits)
   const ensureUserInitialized = useCallback(async (fbUser: User) => {
     const userRef = doc(db, 'users', fbUser.uid);
-    try {
-      const snap = await getDoc(userRef);
-      if (snap.exists()) return;
+    const uid = fbUser.uid;
+    const snap = await getDoc(userRef);
+    const isNewUser = !snap.exists();
 
+    if (isNewUser) {
       const initialProfile = createInitialUserProfile(
-        fbUser.uid,
-        fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuario',
-        fbUser.email || ''
+        uid,
+        (fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuario').slice(0, 120),
+        (fbUser.email || '').slice(0, 200)
       );
 
       await setDoc(userRef, {
@@ -199,91 +245,130 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    }
 
-      const batch = writeBatch(db);
-      const labs = createInitialLabReports(fbUser.uid);
-      for (const lab of labs) {
-        const { id, ...rest } = lab;
-        batch.set(doc(db, 'users', fbUser.uid, 'labReports', id), {
+    // Check if subcollections need initial seeding (either brand-new user or recovery from an interrupted first seed)
+    let needsSubcollectionSeed = isNewUser;
+    if (!isNewUser) {
+      const [labsSnap, goalsSnap, menusSnap] = await Promise.all([
+        getDocs(query(collection(db, 'users', uid, 'labReports'), where('userId', '==', uid), limit(1))),
+        getDocs(query(collection(db, 'users', uid, 'goals'), where('userId', '==', uid), limit(1))),
+        getDocs(query(collection(db, 'users', uid, 'weeklyMenus'), where('userId', '==', uid), limit(1))),
+      ]);
+      if (labsSnap.empty && goalsSnap.empty && menusSnap.empty) {
+        needsSubcollectionSeed = true;
+      }
+    }
+
+    if (!needsSubcollectionSeed) return;
+
+    const entries: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+
+    for (const lab of createInitialLabReports(uid)) {
+      const { id, ...rest } = lab;
+      entries.push({
+        ref: doc(db, 'users', uid, 'labReports', id),
+        data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
-      }
+        },
+      });
+    }
 
-      const wLog = createInitialWeightLog(fbUser.uid);
-      {
-        const { id, ...rest } = wLog;
-        batch.set(doc(db, 'users', fbUser.uid, 'weightLogs', id), {
+    {
+      const { id, ...rest } = createInitialWeightLog(uid);
+      entries.push({
+        ref: doc(db, 'users', uid, 'weightLogs', id),
+        data: {
           ...stripUndefined(rest as unknown as Record<string, unknown>),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
-      }
+        },
+      });
+    }
 
-      const weekKey = getISOWeekKey();
-      batch.set(doc(db, 'users', fbUser.uid, 'weeklyMenus', weekKey), {
-        userId: fbUser.uid,
+    const weekKey = getISOWeekKey();
+    entries.push({
+      ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
+      data: {
+        userId: uid,
         weekKey,
         label: formatWeekLabel(weekKey),
         isFavorite: true,
-        days: INITIAL_WEEKLY_MENU_DAYS,
+        days: stripUndefined(INITIAL_WEEKLY_MENU_DAYS as unknown as Record<string, unknown>),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      },
+    });
+
+    for (const g of createInitialGoals(uid)) {
+      const { id, ...rest } = g;
+      entries.push({
+        ref: doc(db, 'users', uid, 'goals', id),
+        data: {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
       });
-
-      for (const g of createInitialGoals(fbUser.uid)) {
-        const { id, ...rest } = g;
-        batch.set(doc(db, 'users', fbUser.uid, 'goals', id), {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      for (const h of createInitialHabits(fbUser.uid)) {
-        const { id, ...rest } = h;
-        batch.set(doc(db, 'users', fbUser.uid, 'habits', id), {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      for (const a of createInitialAppointments(fbUser.uid)) {
-        const { id, ...rest } = a;
-        batch.set(doc(db, 'users', fbUser.uid, 'appointments', id), {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      for (const p of createInitialPantry(fbUser.uid)) {
-        const { id, ...rest } = p;
-        batch.set(doc(db, 'users', fbUser.uid, 'pantry', id), {
-          ...stripUndefined(rest as unknown as Record<string, unknown>),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}`);
     }
+
+    for (const h of createInitialHabits(uid)) {
+      const { id, ...rest } = h;
+      entries.push({
+        ref: doc(db, 'users', uid, 'habits', id),
+        data: {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+
+    for (const a of createInitialAppointments(uid)) {
+      const { id, ...rest } = a;
+      entries.push({
+        ref: doc(db, 'users', uid, 'appointments', id),
+        data: {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+
+    for (const p of createInitialPantry(uid)) {
+      const { id, ...rest } = p;
+      entries.push({
+        ref: doc(db, 'users', uid, 'pantry', id),
+        data: {
+          ...stripUndefined(rest as unknown as Record<string, unknown>),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+
+    await commitChunkedSets(entries);
   }, []);
 
   // Load offline cache & attach Firestore real-time listeners once authenticated & verified
   useEffect(() => {
     if (!user || !user.emailVerified) return;
 
+    const uid = user.uid;
+    let hydratedFromCache = false;
+
     // Hydrate from local offline cache immediately while Firestore syncs
     try {
-      const cached = localStorage.getItem(`${CACHE_PREFIX}${user.uid}`);
+      const cached = localStorage.getItem(`${CACHE_PREFIX}${uid}`);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (parsed.profile) setProfile(parsed.profile);
+        if (parsed.profile) {
+          setProfile(parsed.profile);
+          hydratedFromCache = true;
+        }
         if (parsed.labReports) setLabReports(parsed.labReports);
         if (parsed.hydrationLogs) setHydrationLogs(parsed.hydrationLogs);
         if (parsed.sleepLogs) setSleepLogs(parsed.sleepLogs);
@@ -301,69 +386,94 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // ignore corrupt cache
     }
 
+    // Ensure profile is hydrated with safe defaults so modules never render a blank white screen
+    if (!hydratedFromCache) {
+      setProfile(
+        createInitialUserProfile(
+          uid,
+          (user.displayName || user.email?.split('@')[0] || 'Usuario').slice(0, 120),
+          (user.email || '').slice(0, 200)
+        )
+      );
+    }
+
     let cancelled = false;
     const unsubs: Array<() => void> = [];
     setDataLoading(true);
+    setSyncError(null);
 
-    ensureUserInitialized(user)
-      .then(() => {
-        if (cancelled) return;
-        const uid = user.uid;
+    const attachListeners = () => {
+      if (cancelled) return;
 
-        const userDocPath = `users/${uid}`;
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'users', uid),
+          (snap) => {
+            if (snap.exists()) {
+              setProfile(snap.data() as UserProfile);
+              setSyncError(null);
+            }
+            setDataLoading(false);
+          },
+          (err) => {
+            console.error('Firestore profile listener error:', err);
+            setSyncError('No se pudo sincronizar tu perfil con la nube. Revisa tu conexión o vuelve a intentarlo.');
+            setDataLoading(false);
+          }
+        )
+      );
+
+      const listenSub = <T extends { id: string }>(
+        sub: string,
+        setter: React.Dispatch<React.SetStateAction<T[]>>
+      ) => {
+        const q = query(collection(db, 'users', uid, sub), where('userId', '==', uid));
         unsubs.push(
           onSnapshot(
-            doc(db, 'users', uid),
+            q,
             (snap) => {
-              if (snap.exists()) {
-                setProfile(snap.data() as UserProfile);
-              }
-              setDataLoading(false);
+              const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+              setter(items);
             },
-            (err) => handleFirestoreError(err, OperationType.GET, userDocPath)
+            (err) => {
+              console.error(`Firestore ${sub} listener error:`, err);
+            }
           )
         );
+      };
 
-        const listenSub = <T extends { id: string }>(
-          sub: string,
-          setter: React.Dispatch<React.SetStateAction<T[]>>
-        ) => {
-          const path = `users/${uid}/${sub}`;
-          const q = query(collection(db, 'users', uid, sub), where('userId', '==', uid));
-          unsubs.push(
-            onSnapshot(
-              q,
-              (snap) => {
-                const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
-                setter(items);
-              },
-              (err) => handleFirestoreError(err, OperationType.LIST, path)
-            )
+      listenSub<LabReport>('labReports', setLabReports);
+      listenSub<HydrationLog>('hydrationLogs', setHydrationLogs);
+      listenSub<SleepLog>('sleepLogs', setSleepLogs);
+      listenSub<WeightLog>('weightLogs', setWeightLogs);
+      listenSub<ActivityLog>('activityLogs', setActivityLogs);
+      listenSub<HabitItem>('habits', setHabits);
+      listenSub<HealthGoal>('goals', setGoals);
+      listenSub<MedicalAppointment>('appointments', setAppointments);
+      listenSub<WeeklyMenu>('weeklyMenus', setWeeklyMenus);
+      listenSub<PantryItem>('pantry', setPantry);
+      listenSub<ShoppingItem>('shoppingItems', setShoppingItems);
+      listenSub<DailyTaskState>('dailyTasks', setDailyTasks);
+    };
+
+    ensureUserInitialized(user)
+      .catch((err) => {
+        console.error('Error initializing user dataset in Firestore:', err);
+        if (!cancelled) {
+          setSyncError(
+            'Hubo un problema al inicializar tus datos en la nube. Puedes seguir usando la app o reintentar la sincronización.'
           );
-        };
-
-        listenSub<LabReport>('labReports', setLabReports);
-        listenSub<HydrationLog>('hydrationLogs', setHydrationLogs);
-        listenSub<SleepLog>('sleepLogs', setSleepLogs);
-        listenSub<WeightLog>('weightLogs', setWeightLogs);
-        listenSub<ActivityLog>('activityLogs', setActivityLogs);
-        listenSub<HabitItem>('habits', setHabits);
-        listenSub<HealthGoal>('goals', setGoals);
-        listenSub<MedicalAppointment>('appointments', setAppointments);
-        listenSub<WeeklyMenu>('weeklyMenus', setWeeklyMenus);
-        listenSub<PantryItem>('pantry', setPantry);
-        listenSub<ShoppingItem>('shoppingItems', setShoppingItems);
-        listenSub<DailyTaskState>('dailyTasks', setDailyTasks);
+        }
       })
-      .catch(() => {
-        setDataLoading(false);
+      .finally(() => {
+        attachListeners();
       });
 
     return () => {
       cancelled = true;
       unsubs.forEach((u) => u());
     };
-  }, [user, ensureUserInitialized]);
+  }, [user, ensureUserInitialized, syncNonce]);
 
   // Persist offline read cache whenever synced state updates
   useEffect(() => {
@@ -463,9 +573,11 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       for (const sub of subcollections) {
         const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
-        const batch = writeBatch(db);
-        snap.docs.forEach((d) => batch.delete(d.ref));
-        if (!snap.empty) await batch.commit();
+        for (let i = 0; i < snap.docs.length; i += MAX_BATCH_OPS) {
+          const batch = writeBatch(db);
+          snap.docs.slice(i, i + MAX_BATCH_OPS).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
       }
       await deleteDoc(doc(db, 'users', uid));
       localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
@@ -1005,6 +1117,8 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       user,
       authLoading,
       dataLoading,
+      syncError,
+      retrySync,
       needsEmailVerification,
       profile,
       labReports,
@@ -1060,6 +1174,8 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       user,
       authLoading,
       dataLoading,
+      syncError,
+      retrySync,
       needsEmailVerification,
       profile,
       labReports,
