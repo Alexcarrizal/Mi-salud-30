@@ -65,7 +65,57 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     return 'Buenas noches';
   }, [nowHHMM]);
 
-  if (!profile) return null;
+  const nextAlarmSlot = useMemo(() => {
+    const active = (profile?.hydrationSchedule || [])
+      .filter((s) => s.enabled)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    const upcoming = active.find((s) => s.time > nowHHMM);
+    return upcoming || active[0] || null;
+  }, [profile?.hydrationSchedule, nowHHMM]);
+
+  // Today's menu
+  const currentMenu = weeklyMenus.find((m) => m.weekKey === currentWeekKey);
+  const todayMenu = currentMenu?.days?.[todayDayKey] || INITIAL_WEEKLY_MENU_DAYS[todayDayKey];
+  const breakfast = getRecipeById(todayMenu.desayuno.recipeId);
+  const lunch = getRecipeById(todayMenu.comida.recipeId);
+  const dinner = getRecipeById(todayMenu.cena.recipeId);
+
+  const nextMeal = useMemo(() => {
+    const bTime = profile?.mealTimes?.breakfast || '08:00';
+    const lTime = profile?.mealTimes?.lunch || '14:00';
+    const dTime = profile?.mealTimes?.dinner || '20:00';
+    if (nowHHMM < bTime && !todayMenu.desayuno.consumed) {
+      return { label: 'Desayuno', time: bTime, recipe: breakfast };
+    }
+    if (nowHHMM < lTime && !todayMenu.comida.consumed) {
+      return { label: 'Comida', time: lTime, recipe: lunch };
+    }
+    if (!todayMenu.cena.consumed) {
+      return { label: 'Cena', time: dTime, recipe: dinner };
+    }
+    return { label: 'Desayuno de mañana', time: bTime, recipe: breakfast };
+  }, [nowHHMM, profile?.mealTimes, todayMenu, breakfast, lunch, dinner]);
+
+  // Weekly compliance summary (non-guilt)
+  const last7Keys = useMemo(() => {
+    const keys: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      keys.push(d.toISOString().slice(0, 10));
+    }
+    return keys;
+  }, []);
+
+  if (!profile) {
+    return (
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center">
+        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+          Cargando tu resumen de salud...
+        </p>
+      </div>
+    );
+  }
 
   const bmi = calculateBMI(profile.currentWeightKg, profile.heightCm);
   const kgToFirstGoal = Number(Math.max(0, profile.currentWeightKg - profile.firstGoalWeightKg).toFixed(1));
@@ -91,37 +141,6 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     .reduce((sum, h) => sum + (h.effectiveMl || h.amountMl), 0);
   const hydrationPct = Math.min(100, Math.round((todayHydrationMl / (profile.hydrationGoalMl || 1850)) * 100));
 
-  const nextAlarmSlot = useMemo(() => {
-    const active = (profile.hydrationSchedule || [])
-      .filter((s) => s.enabled)
-      .sort((a, b) => a.time.localeCompare(b.time));
-    const upcoming = active.find((s) => s.time > nowHHMM);
-    return upcoming || active[0] || null;
-  }, [profile.hydrationSchedule, nowHHMM]);
-
-  // Today's menu
-  const currentMenu = weeklyMenus.find((m) => m.weekKey === currentWeekKey);
-  const todayMenu = currentMenu?.days?.[todayDayKey] || INITIAL_WEEKLY_MENU_DAYS[todayDayKey];
-  const breakfast = getRecipeById(todayMenu.desayuno.recipeId);
-  const lunch = getRecipeById(todayMenu.comida.recipeId);
-  const dinner = getRecipeById(todayMenu.cena.recipeId);
-
-  const nextMeal = useMemo(() => {
-    const bTime = profile.mealTimes?.breakfast || '08:00';
-    const lTime = profile.mealTimes?.lunch || '14:00';
-    const dTime = profile.mealTimes?.dinner || '20:00';
-    if (nowHHMM < bTime && !todayMenu.desayuno.consumed) {
-      return { label: 'Desayuno', time: bTime, recipe: breakfast };
-    }
-    if (nowHHMM < lTime && !todayMenu.comida.consumed) {
-      return { label: 'Comida', time: lTime, recipe: lunch };
-    }
-    if (!todayMenu.cena.consumed) {
-      return { label: 'Cena', time: dTime, recipe: dinner };
-    }
-    return { label: 'Desayuno de mañana', time: bTime, recipe: breakfast };
-  }, [nowHHMM, profile.mealTimes, todayMenu, breakfast, lunch, dinner]);
-
   // Activity today
   const todayActivityMin = activityLogs
     .filter((a) => a.date === todayKey)
@@ -134,17 +153,6 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const activeHabits = habits.filter((h) => !h.paused);
   const habitsDoneToday = activeHabits.filter((h) => h.completedDates.includes(todayKey)).length;
   const habitsPct = activeHabits.length > 0 ? Math.round((habitsDoneToday / activeHabits.length) * 100) : 0;
-
-  // Weekly compliance summary (non-guilt)
-  const last7Keys = useMemo(() => {
-    const keys: string[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      keys.push(d.toISOString().slice(0, 10));
-    }
-    return keys;
-  }, []);
 
   const weeklyHabitChecks = activeHabits.reduce(
     (sum, h) => sum + h.completedDates.filter((d) => last7Keys.includes(d)).length,
