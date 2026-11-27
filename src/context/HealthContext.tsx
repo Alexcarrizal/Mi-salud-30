@@ -1,9 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   User,
   createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -189,6 +190,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pantry, setPantry] = useState<PantryItem[]>([]);
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [dailyTasks, setDailyTasks] = useState<DailyTaskState[]>([]);
+  const suppressCacheWriteRef = useRef(false);
 
   const needsEmailVerification = Boolean(user && !user.emailVerified);
 
@@ -449,7 +451,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Persist offline read cache whenever synced state updates
   useEffect(() => {
-    if (!user || !profile) return;
+    if (!user || !profile || suppressCacheWriteRef.current) return;
     try {
       const payload = {
         profile,
@@ -529,9 +531,30 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await signOut(auth);
   };
 
-  const resetAllDataToFresh = async () => {
-    if (!user) return;
-    const uid = user.uid;
+  const wipeAllUserSubcollections = async (uid: string, activeUser: User) => {
+    // Refresh ID token so email_verified claim is guaranteed current for Firestore delete rules
+    try {
+      await activeUser.getIdToken(true);
+    } catch {
+      // continue with existing token
+    }
+
+    // Firestore subcollection delete rules verify hasParentUser(uid). Ensure the parent doc exists first.
+    const userRef = doc(db, 'users', uid);
+    const parentSnap = await getDoc(userRef);
+    if (!parentSnap.exists()) {
+      const tempProfile = createBlankUserProfile(
+        uid,
+        (activeUser.displayName || activeUser.email?.split('@')[0] || 'Usuario').slice(0, 120),
+        (activeUser.email || '').slice(0, 200)
+      );
+      await setDoc(userRef, {
+        ...stripUndefined(tempProfile as unknown as Record<string, unknown>),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     const subcollections = [
       'labReports',
       'hydrationLogs',
@@ -546,20 +569,37 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       'shoppingItems',
       'dailyTasks',
     ];
-    try {
-      for (const sub of subcollections) {
-        const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
-        for (let i = 0; i < snap.docs.length; i += MAX_BATCH_OPS) {
+
+    for (const sub of subcollections) {
+      const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
+      for (let i = 0; i < snap.docs.length; i += MAX_BATCH_OPS) {
+        const chunk = snap.docs.slice(i, i + MAX_BATCH_OPS);
+        try {
           const batch = writeBatch(db);
-          snap.docs.slice(i, i + MAX_BATCH_OPS).forEach((d) => batch.delete(d.ref));
+          chunk.forEach((d) => batch.delete(d.ref));
           await batch.commit();
+        } catch {
+          // Fallback to per-doc delete so one malformed doc cannot block wiping the rest
+          for (const d of chunk) {
+            await deleteDoc(d.ref).catch((e) => console.error(`Failed deleting ${sub}/${d.id}:`, e));
+          }
         }
       }
+    }
+  };
+
+  const resetAllDataToFresh = async () => {
+    const activeUser = auth.currentUser || user;
+    if (!activeUser) return;
+    const uid = activeUser.uid;
+    suppressCacheWriteRef.current = true;
+    try {
+      await wipeAllUserSubcollections(uid, activeUser);
 
       const freshProfile = createBlankUserProfile(
         uid,
-        (user.displayName || user.email?.split('@')[0] || 'Usuario').slice(0, 120),
-        (user.email || '').slice(0, 200)
+        (activeUser.displayName || activeUser.email?.split('@')[0] || 'Usuario').slice(0, 120),
+        (activeUser.email || '').slice(0, 200)
       );
       const { userId: _uid, ...mutableFresh } = freshProfile;
       const userRef = doc(db, 'users', uid);
@@ -583,6 +623,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Restore clean starter habits & weekly menu without any fake clinical data
       const weekKey = getISOWeekKey();
+      const starterHabits = createStarterHabits(uid);
       await commitChunkedSets([
         {
           ref: doc(db, 'users', uid, 'weeklyMenus', weekKey),
@@ -596,7 +637,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             updatedAt: serverTimestamp(),
           },
         },
-        ...createStarterHabits(uid).map(({ id, ...rest }) => ({
+        ...starterHabits.map(({ id, ...rest }) => ({
           ref: doc(db, 'users', uid, 'habits', id),
           data: {
             ...stripUndefined(rest as unknown as Record<string, unknown>),
@@ -607,6 +648,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ]);
 
       localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
+      setSyncError(null);
       setProfile(freshProfile);
       setLabReports([]);
       setHydrationLogs([]);
@@ -620,40 +662,65 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDailyTasks([]);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    } finally {
+      suppressCacheWriteRef.current = false;
     }
   };
 
   const deleteAccountAndAllData = async () => {
-    if (!user) return;
-    const uid = user.uid;
-    const subcollections = [
-      'labReports',
-      'hydrationLogs',
-      'sleepLogs',
-      'weightLogs',
-      'activityLogs',
-      'habits',
-      'goals',
-      'appointments',
-      'weeklyMenus',
-      'pantry',
-      'shoppingItems',
-      'dailyTasks',
-    ];
+    const activeUser = auth.currentUser || user;
+    if (!activeUser) return;
+    const uid = activeUser.uid;
+    suppressCacheWriteRef.current = true;
     try {
-      for (const sub of subcollections) {
-        const snap = await getDocs(query(collection(db, 'users', uid, sub), where('userId', '==', uid)));
-        for (let i = 0; i < snap.docs.length; i += MAX_BATCH_OPS) {
-          const batch = writeBatch(db);
-          snap.docs.slice(i, i + MAX_BATCH_OPS).forEach((d) => batch.delete(d.ref));
-          await batch.commit();
+      await wipeAllUserSubcollections(uid, activeUser);
+      await deleteDoc(doc(db, 'users', uid)).catch((err: unknown) => {
+        const code = (err as { code?: string } | null)?.code;
+        if (code !== 'not-found') throw err;
+      });
+      localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
+
+      // Clear local React state immediately so wiped records can never be re-cached
+      setDataLoading(true);
+      setProfile(null);
+      setLabReports([]);
+      setHydrationLogs([]);
+      setSleepLogs([]);
+      setWeightLogs([]);
+      setActivityLogs([]);
+      setHabits([]);
+      setGoals([]);
+      setAppointments([]);
+      setWeeklyMenus([]);
+      setPantry([]);
+      setShoppingItems([]);
+      setDailyTasks([]);
+
+      try {
+        await deleteUser(activeUser);
+      } catch (authErr: unknown) {
+        const code = (authErr as { code?: string } | null)?.code;
+        if (code === 'auth/requires-recent-login') {
+          const usesGoogle = activeUser.providerData.some((p) => p.providerId === 'google.com');
+          if (usesGoogle) {
+            try {
+              await reauthenticateWithPopup(activeUser, googleProvider);
+              await deleteUser(activeUser);
+              return;
+            } catch {
+              // If popup was blocked or closed, still sign out cleanly since all Firestore data is wiped
+            }
+          }
+          await signOut(auth);
+        } else {
+          await signOut(auth);
         }
       }
-      await deleteDoc(doc(db, 'users', uid));
-      localStorage.removeItem(`${CACHE_PREFIX}${uid}`);
-      await deleteUser(user);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    } finally {
+      suppressCacheWriteRef.current = false;
+      setDataLoading(false);
     }
   };
 

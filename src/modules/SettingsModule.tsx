@@ -42,6 +42,8 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
   const [confirmResetFresh, setConfirmResetFresh] = useState(false);
   const [resettingFresh, setResettingFresh] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [accountActionError, setAccountActionError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -620,16 +622,23 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
 
           <button
             type="button"
-            onClick={() => setConfirmDeleteAccount(true)}
-            className="min-h-[44px] px-4 rounded-xl border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5"
+            disabled={deletingAccount}
+            onClick={() => {
+              setAccountActionError('');
+              setConfirmDeleteAccount(true);
+            }}
+            className="min-h-[44px] px-4 rounded-xl border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-60 inline-flex items-center gap-1.5"
           >
             <Trash2 className="w-4 h-4" />
-            Eliminar cuenta y todos los datos
+            {deletingAccount ? 'Eliminando datos y cuenta...' : 'Eliminar cuenta y todos los datos'}
           </button>
         </div>
 
         {backupNotice && (
           <p className="text-xs text-emerald-700 dark:text-emerald-400">{backupNotice}</p>
+        )}
+        {accountActionError && (
+          <p className="text-xs text-red-600 dark:text-red-400 font-medium">{accountActionError}</p>
         )}
       </section>
 
@@ -684,11 +693,15 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
         onCancel={() => setConfirmResetFresh(false)}
         onConfirm={async () => {
           setConfirmResetFresh(false);
+          setAccountActionError('');
           setResettingFresh(true);
           try {
             await resetAllDataToFresh();
             setBackupNotice('Tus datos fueron reiniciados. Ahora puedes cargar tu información real.');
             onOpenOnboarding?.();
+          } catch (err) {
+            console.error('Error resetting data:', err);
+            setAccountActionError('No se pudieron reiniciar todos los datos. Revisa tu conexión e intenta de nuevo.');
           } finally {
             setResettingFresh(false);
           }
@@ -703,7 +716,16 @@ export const SettingsModule: React.FC<{ onOpenOnboarding?: () => void }> = ({ on
         onCancel={() => setConfirmDeleteAccount(false)}
         onConfirm={async () => {
           setConfirmDeleteAccount(false);
-          await deleteAccountAndAllData();
+          setAccountActionError('');
+          setDeletingAccount(true);
+          try {
+            await deleteAccountAndAllData();
+          } catch (err) {
+            console.error('Error deleting account:', err);
+            setAccountActionError('No se pudo completar la eliminación de la cuenta. Cierra sesión, vuelve a entrar e intenta de nuevo.');
+          } finally {
+            setDeletingAccount(false);
+          }
         }}
       />
     </div>
