@@ -79,6 +79,8 @@ interface HealthContextValue {
   pantry: PantryItem[];
   shoppingItems: ShoppingItem[];
   dailyTasks: DailyTaskState[];
+  selectedWeekKey: string;
+  setSelectedWeekKey: React.Dispatch<React.SetStateAction<string>>;
   // Auth
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
@@ -198,6 +200,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pantry, setPantry] = useState<PantryItem[]>([]);
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [dailyTasks, setDailyTasks] = useState<DailyTaskState[]>([]);
+  const [selectedWeekKey, setSelectedWeekKey] = useState<string>(() => getISOWeekKey());
   const suppressCacheWriteRef = useRef(false);
 
   const needsEmailVerification = Boolean(user && !user.emailVerified);
@@ -1311,6 +1314,8 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pantry,
       shoppingItems,
       dailyTasks,
+      selectedWeekKey,
+      setSelectedWeekKey,
       loginWithGoogle,
       loginWithEmail,
       registerWithEmail,
@@ -1369,6 +1374,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pantry,
       shoppingItems,
       dailyTasks,
+      selectedWeekKey,
     ]
   );
 

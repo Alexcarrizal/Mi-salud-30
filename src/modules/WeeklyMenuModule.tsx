@@ -20,6 +20,7 @@ import {
   DAY_KEYS,
   DAY_LABELS,
   exportWeeklyMenuPDF,
+  formatWeekDateRange,
   formatWeekLabel,
   getISOWeekKey,
   shiftWeekKey,
@@ -54,8 +55,7 @@ const SWAP_REASONS = [
 ];
 
 export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe }) => {
-  const { profile, weeklyMenus, saveWeeklyMenu, saveProfile } = useHealth();
-  const [selectedWeekKey, setSelectedWeekKey] = useState(getISOWeekKey());
+  const { profile, weeklyMenus, saveWeeklyMenu, saveProfile, selectedWeekKey, setSelectedWeekKey } = useHealth();
   const [activeDay, setActiveDay] = useState<DayKey>('lunes');
   const [activeTags, setActiveTags] = useState<RecipeTag[]>([]);
   const [swapTarget, setSwapTarget] = useState<{
@@ -319,25 +319,36 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
             type="button"
             onClick={() => setSelectedWeekKey((k) => shiftWeekKey(k, -1))}
             aria-label="Semana anterior"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <div className="px-2">
+          <div className="px-2 min-w-0">
             <p className="text-sm font-bold text-slate-900 dark:text-white">{formatWeekLabel(selectedWeekKey)}</p>
-            <button
-              type="button"
-              onClick={() => setSelectedWeekKey(getISOWeekKey())}
-              className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline"
-            >
-              Ir a semana actual
-            </button>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{formatWeekDateRange(selectedWeekKey)}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey(getISOWeekKey())}
+                className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                Semana actual
+              </button>
+              <span className="text-xs text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey(shiftWeekKey(getISOWeekKey(), 1))}
+                className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                Próxima semana
+              </button>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => setSelectedWeekKey((k) => shiftWeekKey(k, 1))}
             aria-label="Semana siguiente"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

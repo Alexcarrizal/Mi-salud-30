@@ -98,8 +98,8 @@ export function getDayKeyForToday(): DayKey {
   return map[new Date().getDay()] || 'lunes';
 }
 
-export function getISOWeekKey(date = new Date()): string {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+function getISOWeekKeyFromUTC(utcDate: Date): string {
+  const d = new Date(Date.UTC(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate()));
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
@@ -107,15 +107,43 @@ export function getISOWeekKey(date = new Date()): string {
   return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
-export function shiftWeekKey(weekKey: string, deltaWeeks: number): string {
+export function getISOWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  return getISOWeekKeyFromUTC(d);
+}
+
+export function getMondayDateForWeekKey(weekKey: string): Date {
   const match = weekKey.match(/^(\d{4})-W(\d{2})$/);
-  if (!match) return getISOWeekKey();
+  if (!match) {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() - (dayNum - 1));
+    return d;
+  }
   const year = parseInt(match[1], 10);
   const week = parseInt(match[2], 10);
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const monday = new Date(jan4.getTime() + ((week - 1) * 7 - ((jan4.getUTCDay() || 7) - 1)) * 86400000);
+  const jan4 = new Date(Date.UTC(year, 0, 4, 12, 0, 0));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const monday = new Date(jan4.getTime() + ((week - 1) * 7 - (jan4Day - 1)) * 86400000);
+  return monday;
+}
+
+export function shiftWeekKey(weekKey: string, deltaWeeks: number): string {
+  const monday = getMondayDateForWeekKey(weekKey);
   monday.setUTCDate(monday.getUTCDate() + deltaWeeks * 7);
-  return getISOWeekKey(monday);
+  return getISOWeekKeyFromUTC(monday);
+}
+
+export function formatWeekDateRange(weekKey: string): string {
+  const monday = getMondayDateForWeekKey(weekKey);
+  const sunday = new Date(monday.getTime() + 6 * 86400000);
+  const fmt = new Intl.DateTimeFormat('es-MX', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+  });
+  return `Lun ${fmt.format(monday)} – Dom ${fmt.format(sunday)}`;
 }
 
 export function formatWeekLabel(weekKey: string): string {

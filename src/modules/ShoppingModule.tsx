@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Package,
@@ -17,27 +19,34 @@ import {
   ComputedShoppingEntry,
   computeShoppingList,
   exportShoppingListPDF,
+  formatWeekDateRange,
+  formatWeekLabel,
   getISOWeekKey,
   getTodayKey,
+  shiftWeekKey,
 } from '../lib/healthUtils';
-import { PantryItem, ShoppingCategory } from '../types/health';
+import { INITIAL_WEEKLY_MENU_DAYS } from '../data/initialClinicalData';
+import { PantryItem, ShoppingCategory, WeeklyMenu } from '../types/health';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 export const ShoppingModule: React.FC = () => {
   const {
     profile,
     weeklyMenus,
+    saveWeeklyMenu,
     pantry,
     shoppingItems,
     saveShoppingItem,
     deleteShoppingItem,
     savePantryItem,
     deletePantryItem,
+    selectedWeekKey,
+    setSelectedWeekKey,
   } = useHealth();
 
   const [tab, setTab] = useState<'lista' | 'despensa'>('lista');
-  const [selectedWeekKey, setSelectedWeekKey] = useState<string>(() => getISOWeekKey());
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const [weekMenuNotice, setWeekMenuNotice] = useState('');
 
   // Manual shopping item form
   const [showAddShop, setShowAddShop] = useState(false);
@@ -60,15 +69,53 @@ export const ShoppingModule: React.FC = () => {
 
   const [deleteConfirm, setDeleteConfirm] = useState<{ kind: 'shop' | 'pantry'; id: string; name: string } | null>(null);
 
-  const activeMenu = useMemo(
-    () => weeklyMenus.find((m) => m.weekKey === selectedWeekKey) || weeklyMenus[0],
+  const savedMenuForWeek = useMemo(
+    () => weeklyMenus.find((m) => m.weekKey === selectedWeekKey),
     [weeklyMenus, selectedWeekKey]
   );
 
+  const activeMenu: WeeklyMenu = useMemo(() => {
+    if (savedMenuForWeek) return savedMenuForWeek;
+    return {
+      id: selectedWeekKey,
+      userId: profile?.userId || '',
+      weekKey: selectedWeekKey,
+      label: formatWeekLabel(selectedWeekKey),
+      isFavorite: false,
+      days: structuredClone(INITIAL_WEEKLY_MENU_DAYS),
+    };
+  }, [savedMenuForWeek, selectedWeekKey, profile?.userId]);
+
   const computedList = useMemo(
-    () => computeShoppingList(activeMenu, pantry, shoppingItems, activeMenu?.weekKey || selectedWeekKey),
+    () => computeShoppingList(activeMenu, pantry, shoppingItems, selectedWeekKey),
     [activeMenu, pantry, shoppingItems, selectedWeekKey]
   );
+
+  const currentWeekKey = getISOWeekKey();
+  const nextWeekKey = shiftWeekKey(currentWeekKey, 1);
+
+  const handleCopyCurrentMenuToWeek = async () => {
+    const source =
+      weeklyMenus.find((m) => m.weekKey === currentWeekKey) ||
+      weeklyMenus.find((m) => m.weekKey === shiftWeekKey(selectedWeekKey, -1));
+    const daysToSave = structuredClone(source ? source.days : INITIAL_WEEKLY_MENU_DAYS);
+    for (const day of Object.values(daysToSave)) {
+      day.desayuno.prepared = false;
+      day.desayuno.consumed = false;
+      day.comida.prepared = false;
+      day.comida.consumed = false;
+      day.cena.prepared = false;
+      day.cena.consumed = false;
+    }
+    await saveWeeklyMenu({
+      weekKey: selectedWeekKey,
+      label: formatWeekLabel(selectedWeekKey),
+      isFavorite: false,
+      days: daysToSave,
+    });
+    setWeekMenuNotice(`Menú guardado para ${formatWeekLabel(selectedWeekKey)}. Ya puedes ajustarlo en Menú semanal si lo deseas.`);
+    setTimeout(() => setWeekMenuNotice(''), 4000);
+  };
 
   const totalEstimated = useMemo(
     () => computedList.reduce((acc, item) => acc + item.estimatedPrice, 0),
@@ -97,10 +144,9 @@ export const ShoppingModule: React.FC = () => {
   }, [pantry]);
 
   const handleTogglePurchased = async (entry: ComputedShoppingEntry) => {
-    const wk = activeMenu?.weekKey || selectedWeekKey;
     await saveShoppingItem(
       {
-        weekKey: wk,
+        weekKey: selectedWeekKey,
         name: entry.name,
         category: entry.category,
         quantity: entry.neededQty,
@@ -116,10 +162,9 @@ export const ShoppingModule: React.FC = () => {
 
   const handleActualPriceChange = async (entry: ComputedShoppingEntry, val: string) => {
     const num = parseFloat(val);
-    const wk = activeMenu?.weekKey || selectedWeekKey;
     await saveShoppingItem(
       {
-        weekKey: wk,
+        weekKey: selectedWeekKey,
         name: entry.name,
         category: entry.category,
         quantity: entry.neededQty,
@@ -136,9 +181,8 @@ export const ShoppingModule: React.FC = () => {
   const handleAddManualShop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shopName.trim()) return;
-    const wk = activeMenu?.weekKey || selectedWeekKey;
     await saveShoppingItem({
-      weekKey: wk,
+      weekKey: selectedWeekKey,
       name: shopName.trim(),
       category: shopCategory,
       quantity: Math.max(0.1, parseFloat(shopQty) || 1),
@@ -197,8 +241,12 @@ export const ShoppingModule: React.FC = () => {
   };
 
   const buildPlainTextList = () => {
-    const wk = activeMenu?.weekKey || selectedWeekKey;
-    const lines = [`Mi Salud 360 — Lista de compras (${wk})`, `Estimado: $${totalEstimated} MXN`, ''];
+    const lines = [
+      `Mi Salud 360 — Lista de compras`,
+      `${formatWeekLabel(selectedWeekKey)} (${formatWeekDateRange(selectedWeekKey)})`,
+      `Estimado: $${Math.round(totalEstimated)} MXN`,
+      '',
+    ];
     for (const cat of SHOPPING_CATEGORIES) {
       const grp = computedList.filter((i) => i.category === cat && !i.purchased && i.toBuyQty > 0);
       if (grp.length === 0) continue;
@@ -223,7 +271,7 @@ export const ShoppingModule: React.FC = () => {
 
   const whatsappHref = useMemo(() => {
     return `https://wa.me/?text=${encodeURIComponent(buildPlainTextList())}`;
-  }, [computedList, totalEstimated]);
+  }, [computedList, totalEstimated, selectedWeekKey]);
 
   return (
     <div className="space-y-6">
@@ -283,6 +331,77 @@ export const ShoppingModule: React.FC = () => {
 
       {tab === 'lista' ? (
         <>
+          {/* Week Selector Bar */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey((k) => shiftWeekKey(k, -1))}
+                aria-label="Semana anterior"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="px-2 min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  {formatWeekLabel(selectedWeekKey)}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {formatWeekDateRange(selectedWeekKey)} ·{' '}
+                  {savedMenuForWeek ? 'Menú personalizado guardado' : 'Menú base listo para planear'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey((k) => shiftWeekKey(k, 1))}
+                aria-label="Semana siguiente"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey(currentWeekKey)}
+                className={`min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+                  selectedWeekKey === currentWeekKey
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                Semana actual
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedWeekKey(nextWeekKey)}
+                className={`min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+                  selectedWeekKey === nextWeekKey
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50'
+                }`}
+              >
+                Próxima semana (lunes)
+              </button>
+              {!savedMenuForWeek && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCurrentMenuToWeek()}
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Guardar menú para esta semana
+                </button>
+              )}
+            </div>
+          </div>
+
+          {weekMenuNotice && (
+            <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+              {weekMenuNotice}
+            </div>
+          )}
+
           {/* Summary & Actions Bar */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
@@ -310,19 +429,6 @@ export const ShoppingModule: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
               <div className="flex flex-wrap items-center gap-2">
-                {weeklyMenus.length > 1 && (
-                  <select
-                    value={activeMenu?.weekKey || selectedWeekKey}
-                    onChange={(e) => setSelectedWeekKey(e.target.value)}
-                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200"
-                  >
-                    {weeklyMenus.map((m) => (
-                      <option key={m.weekKey} value={m.weekKey}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
                 <button
                   type="button"
                   onClick={() => setShowAddShop((s) => !s)}
@@ -353,7 +459,7 @@ export const ShoppingModule: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => exportShoppingListPDF(computedList, activeMenu?.weekKey || selectedWeekKey)}
+                  onClick={() => exportShoppingListPDF(computedList, selectedWeekKey)}
                   className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                 >
                   <Download className="w-4 h-4" />
@@ -447,7 +553,7 @@ export const ShoppingModule: React.FC = () => {
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
                     {items.map((item) => (
                       <div
-                        key={item.key}
+                        key={`${selectedWeekKey}__${item.key}`}
                         className={`px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                           item.purchased ? 'opacity-60' : ''
                         }`}
