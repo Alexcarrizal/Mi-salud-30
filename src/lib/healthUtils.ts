@@ -148,7 +148,8 @@ export interface ParsedReferenceRange {
 
 function normalizeRefNumbers(raw: string): string {
   return raw
-    .replace(/[\u2012\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/[\u00A0\u200B\uFEFF]/g, ' ')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uFF0D]/g, '-')
     // Remove thousands separators like 150,000 -> 150000
     .replace(/(\d{1,3}),(\d{3})(?!\d)/g, '$1$2')
     // Convert decimal commas like 0,70 -> 0.70
@@ -256,8 +257,16 @@ export function resolveLabBounds(ind: Partial<LabIndicator>): ParsedReferenceRan
 }
 
 function getNumericLabValue(ind: Partial<LabIndicator>): number | undefined {
-  if (typeof ind.numericValue === 'number' && Number.isFinite(ind.numericValue)) {
-    return ind.numericValue;
+  const rawNum: unknown = ind.numericValue;
+  if (typeof rawNum === 'number' && Number.isFinite(rawNum)) {
+    return rawNum;
+  }
+  if (typeof rawNum === 'string') {
+    const normalized = rawNum.trim().replace(',', '.');
+    if (/^-?\d+(?:\.\d+)?$/.test(normalized)) {
+      const parsed = Number(normalized);
+      if (Number.isFinite(parsed)) return parsed;
+    }
   }
   if (typeof ind.textValue === 'string') {
     const normalized = ind.textValue.trim().replace(',', '.');

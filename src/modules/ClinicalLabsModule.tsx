@@ -641,12 +641,13 @@ export const ClinicalLabsModule: React.FC = () => {
                     const latest = history[history.length - 1];
                     const previous = history.length > 1 ? history[history.length - 2] : null;
                     const diff = latest && previous ? Number((latest.value - previous.value).toFixed(2)) : null;
-                    const disp = getLabStatusDisplay(indicator.status);
+                    const liveStatus = classifyLabIndicator(indicator);
+                    const disp = getLabStatusDisplay(liveStatus);
 
                     const lineStroke =
-                      indicator.status === 'valoracion_medica'
+                      liveStatus === 'valoracion_medica'
                         ? '#dc2626'
-                        : indicator.status === 'elevado'
+                        : liveStatus === 'elevado'
                         ? '#ea580c'
                         : '#d97706';
 
