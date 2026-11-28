@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useHealth } from '../context/HealthContext';
 import { AppliancesConfig, LabIndicator, UserProfile } from '../types/health';
-import { classifyLabIndicator, getTodayKey } from '../lib/healthUtils';
+import { getTodayKey, normalizeLabIndicator } from '../lib/healthUtils';
 import {
   ExtractedLabDraft,
   extractLabFromFile,
@@ -391,17 +391,18 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
     const cleaned = labIndicators
       .filter((i) => i.name.trim().length > 0)
       .slice(0, 60)
-      .map((i) => ({
-        ...i,
-        key:
-          i.key ||
-          i.name
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/[^a-z0-9]+/g, '_'),
-        status: classifyLabIndicator({ ...i, status: i.status }),
-      }));
+      .map((i) =>
+        normalizeLabIndicator({
+          ...i,
+          key:
+            i.key ||
+            i.name
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^a-z0-9]+/g, '_'),
+        })
+      );
 
     if (cleaned.length === 0) {
       setOcrError('Agrega al menos un indicador con nombre y valor o sube un PDF/foto primero.');
@@ -1108,7 +1109,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                       value={ind.labRefText}
                       onChange={(e) => {
                         const copy = [...labIndicators];
-                        copy[idx] = { ...copy[idx], labRefText: e.target.value };
+                        copy[idx] = { ...copy[idx], labRefText: e.target.value, labMin: undefined, labMax: undefined };
                         setLabIndicators(copy);
                       }}
                       placeholder="Rango ref."

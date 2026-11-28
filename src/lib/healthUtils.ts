@@ -139,21 +139,229 @@ export function getBMICategory(bmi: number): string {
   return 'Obesidad grado I+';
 }
 
-export function classifyLabIndicator(ind: Partial<LabIndicator>): LabIndicatorStatus {
-  if (ind.status) return ind.status;
-  const val = ind.numericValue;
-  if (val === undefined || val === null || Number.isNaN(val)) return 'dentro_rango';
+export interface ParsedReferenceRange {
+  min?: number;
+  max?: number;
+  minExclusive?: boolean;
+  maxExclusive?: boolean;
+}
 
-  const key = (ind.key || ind.name || '').toLowerCase();
-  if (key.includes('psa') && val >= 4.0) return 'valoracion_medica';
-  if (key.includes('glucosa') && !key.includes('promedio') && val >= 100 && val <= 109) {
+function normalizeRefNumbers(raw: string): string {
+  return raw
+    .replace(/[\u2012\u2013\u2014\u2015\u2212]/g, '-')
+    // Remove thousands separators like 150,000 -> 150000
+    .replace(/(\d{1,3}),(\d{3})(?!\d)/g, '$1$2')
+    // Convert decimal commas like 0,70 -> 0.70
+    .replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2');
+}
+
+function parseSingleRangeSegment(segment: string): ParsedReferenceRange {
+  const cleaned = normalizeRefNumbers(segment).trim();
+  if (!cleaned) return {};
+
+  // Strip scientific notation multipliers like "x10^3/uL", "×10^6", or "10^3" without touching numbers like 100 or 109
+  const withoutUnits = cleaned.replace(/(?:[x×]\s*10\s*\^?\s*\d+|\b10\s*\^\s*\d+)\b/gi, '');
+
+  // 1. Explicit interval: "0.70 - 1.33", "60 a 109", "7 al 55", "1.005~1.030"
+  const rangeMatch = withoutUnits.match(
+    /(-?\d+(?:\.\d+)?)\s*(?:%|[a-zA-Z/µμ°²³]*)\s*(?:-|~|\ba\b|\bal\b|\bto\b|\bhasta\b)\s*(-?\d+(?:\.\d+)?)/i
+  );
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1]);
+    const max = Number(rangeMatch[2]);
+    if (Number.isFinite(min) && Number.isFinite(max) && min <= max) {
+      return { min, max };
+    }
+  }
+
+  // 2. Upper bound: "< 4.0", "<= 200", "≤ 55", "Menor de 150", "Menor a 200", "Hasta 40", "Máximo 1.33"
+  const upperMatch = withoutUnits.match(
+    /(<=|≤|<|\bmenor(?:es)?\s+(?:de|a|o\s+igual\s+a)\b|\bhasta\b|\bm[aá]ximo\b|\bno\s+mayor\s+(?:de|a)\b)\s*(-?\d+(?:\.\d+)?)/i
+  );
+  if (upperMatch) {
+    const op = upperMatch[1].toLowerCase().trim();
+    const max = Number(upperMatch[2]);
+    if (Number.isFinite(max)) {
+      const inclusive =
+        op === '<=' ||
+        op === '≤' ||
+        op.includes('igual') ||
+        op.includes('hasta') ||
+        op.includes('max') ||
+        op.includes('máx') ||
+        op.includes('no mayor');
+      return { max, maxExclusive: !inclusive };
+    }
+  }
+
+  // 3. Lower bound: "> 60", ">= 40", "≥ 60", "Mayor de 60", "Mayor a 40", "Mínimo 40"
+  const lowerMatch = withoutUnits.match(
+    /(>=|≥|>|\bmayor(?:es)?\s+(?:de|a|o\s+igual\s+a)\b|\bm[ií]nimo\b|\bdesde\b)\s*(-?\d+(?:\.\d+)?)/i
+  );
+  if (lowerMatch) {
+    const op = lowerMatch[1].toLowerCase().trim();
+    const min = Number(lowerMatch[2]);
+    if (Number.isFinite(min)) {
+      const inclusive =
+        op === '>=' ||
+        op === '≥' ||
+        op.includes('igual') ||
+        op.includes('min') ||
+        op.includes('mín') ||
+        op.includes('desde');
+      return { min, minExclusive: !inclusive };
+    }
+  }
+
+  return {};
+}
+
+export function parseLabReferenceRange(refText?: string): ParsedReferenceRange {
+  if (!refText || typeof refText !== 'string') return {};
+  const trimmed = refText.trim();
+  if (!trimmed) return {};
+
+  const segments = trimmed
+    .split(/[;|\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length > 1) {
+    // Prioritize healthy/normal tier in multi-tier references (e.g. "Deseable < 200; Riesgo 200-239; Elevado > 240")
+    const normalTier = segments.find((s) =>
+      /\b(deseable|normal|optimo|óptimo|ideal|bajo\s+riesgo|sin\s+riesgo|referencia)\b/i.test(s)
+    );
+    if (normalTier) {
+      const parsed = parseSingleRangeSegment(normalTier);
+      if (parsed.min !== undefined || parsed.max !== undefined) return parsed;
+    }
+
+    for (const seg of segments) {
+      const parsed = parseSingleRangeSegment(seg);
+      if (parsed.min !== undefined || parsed.max !== undefined) return parsed;
+    }
+  }
+
+  return parseSingleRangeSegment(trimmed);
+}
+
+export function resolveLabBounds(ind: Partial<LabIndicator>): ParsedReferenceRange {
+  const parsed = parseLabReferenceRange(ind.labRefText);
+  if (parsed.min !== undefined || parsed.max !== undefined) {
+    return parsed;
+  }
+  const min = typeof ind.labMin === 'number' && Number.isFinite(ind.labMin) ? ind.labMin : undefined;
+  const max = typeof ind.labMax === 'number' && Number.isFinite(ind.labMax) ? ind.labMax : undefined;
+  return { min, max };
+}
+
+function getNumericLabValue(ind: Partial<LabIndicator>): number | undefined {
+  if (typeof ind.numericValue === 'number' && Number.isFinite(ind.numericValue)) {
+    return ind.numericValue;
+  }
+  if (typeof ind.textValue === 'string') {
+    const normalized = ind.textValue.trim().replace(',', '.');
+    if (/^-?\d+(?:\.\d+)?$/.test(normalized)) {
+      const parsed = Number(normalized);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return undefined;
+}
+
+export function classifyLabIndicator(ind: Partial<LabIndicator>): LabIndicatorStatus {
+  const val = getNumericLabValue(ind);
+  if (val === undefined) {
+    return ind.status || 'dentro_rango';
+  }
+
+  const key = `${ind.key || ''} ${ind.name || ''}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  // Priority clinical thresholds requiring medical evaluation
+  if ((key.includes('psa') || key.includes('prostatic')) && val >= 4.0) {
+    return 'valoracion_medica';
+  }
+  if (key.includes('tfge') || key.includes('filtracion glomerular') || key.includes('egfr')) {
+    if (val < 60) return 'valoracion_medica';
+    if (val < 75) return 'cercano_limite';
+  }
+  if (key.includes('albumina_creatinina') || (key.includes('albumina') && key.includes('creatinina'))) {
+    if (val >= 30) return 'valoracion_medica';
+    if (val >= 20) return 'cercano_limite';
+  }
+
+  const { min, max, minExclusive, maxExclusive } = resolveLabBounds(ind);
+
+  // Strict out-of-range checks against reference interval
+  if (max !== undefined && (maxExclusive ? val >= max : val > max)) {
+    return 'elevado';
+  }
+  if (min !== undefined && val < min) {
+    return 'bajo';
+  }
+  if (min !== undefined && minExclusive && val === min) {
     return 'cercano_limite';
   }
 
-  if (ind.labMax !== undefined && val > ind.labMax) return 'elevado';
-  if (ind.labMin !== undefined && val < ind.labMin) return 'bajo';
-  if (ind.labMax !== undefined && val >= ind.labMax * 0.92) return 'cercano_limite';
+  // Fasting glucose ADA prediabetes threshold inside broader lab upper range (e.g. 60-109)
+  if (
+    key.includes('glucosa') &&
+    !key.includes('promedio') &&
+    !key.includes('orina') &&
+    !key.includes('ego') &&
+    val >= 100 &&
+    val <= 109
+  ) {
+    return 'cercano_limite';
+  }
+
+  // Near upper limit (top 10% of interval when bounded on both sides, or >= 92% of upper-only bound)
+  if (max !== undefined) {
+    if (min !== undefined) {
+      const span = max - min;
+      if (span > 0 && val >= min + span * 0.9) {
+        return 'cercano_limite';
+      }
+    } else if (max > 0 && val >= max * 0.92) {
+      return 'cercano_limite';
+    }
+  }
+
   return 'dentro_rango';
+}
+
+export function normalizeLabIndicator(ind: LabIndicator): LabIndicator {
+  const bounds = resolveLabBounds(ind);
+  const labMin = bounds.min;
+  const labMax = bounds.max;
+  const status = classifyLabIndicator({ ...ind, labMin, labMax });
+
+  const normalized: LabIndicator = {
+    ...ind,
+    status,
+  };
+  if (labMin !== undefined) {
+    normalized.labMin = labMin;
+  } else {
+    delete normalized.labMin;
+  }
+  if (labMax !== undefined) {
+    normalized.labMax = labMax;
+  } else {
+    delete normalized.labMax;
+  }
+  return normalized;
+}
+
+export function normalizeLabReport(report: LabReport): LabReport {
+  if (!report || !Array.isArray(report.indicators)) return report;
+  return {
+    ...report,
+    indicators: report.indicators.map(normalizeLabIndicator),
+  };
 }
 
 export function getLabStatusDisplay(status: LabIndicatorStatus): {
@@ -451,7 +659,7 @@ export function exportLabsCSV(reports: LabReport[]): void {
         ind.numericValue !== undefined ? String(ind.numericValue) : ind.textValue || '',
         ind.unit || '',
         ind.labRefText || '',
-        getLabStatusDisplay(ind.status).label,
+        getLabStatusDisplay(classifyLabIndicator(ind)).label,
         (ind.clinicalNote || r.medicalNotes || '').replace(/[\r\n,]+/g, ' '),
       ]);
     }
@@ -497,7 +705,7 @@ export function exportLabsPDF(profile: UserProfile, reports: LabReport[]): void 
         y = 18;
       }
       const valStr = ind.numericValue !== undefined ? `${ind.numericValue} ${ind.unit}` : ind.textValue || '';
-      const st = getLabStatusDisplay(ind.status).label;
+      const st = getLabStatusDisplay(classifyLabIndicator(ind)).label;
       doc.text(`• ${ind.name}: ${valStr}  (Ref: ${ind.labRefText}) — ${st}`, 16, y);
       y += 5;
     }
@@ -631,8 +839,12 @@ export function exportMedicalSummaryPDF(
   doc.setFontSize(9.5);
   const flagged = reports.flatMap((r) =>
     r.indicators
-      .filter((i) => i.status !== 'dentro_rango')
-      .map((i) => `${r.date} — ${i.name}: ${i.numericValue ?? i.textValue} ${i.unit} (Ref: ${i.labRefText}) [${getLabStatusDisplay(i.status).label}]`)
+      .map((i) => ({ ind: i, liveStatus: classifyLabIndicator(i) }))
+      .filter(({ liveStatus }) => liveStatus !== 'dentro_rango')
+      .map(
+        ({ ind: i, liveStatus }) =>
+          `${r.date} — ${i.name}: ${i.numericValue ?? i.textValue} ${i.unit} (Ref: ${i.labRefText}) [${getLabStatusDisplay(liveStatus).label}]`
+      )
   );
   for (const f of flagged.slice(0, 20)) {
     if (y > 272) {

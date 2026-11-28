@@ -49,7 +49,15 @@ import {
   createStarterHabits,
   INITIAL_WEEKLY_MENU_DAYS,
 } from '../data/initialClinicalData';
-import { calculateBMI, formatWeekLabel, getISOWeekKey, getTodayKey, makeSafeId } from '../lib/healthUtils';
+import {
+  calculateBMI,
+  formatWeekLabel,
+  getISOWeekKey,
+  getTodayKey,
+  makeSafeId,
+  normalizeLabIndicator,
+  normalizeLabReport,
+} from '../lib/healthUtils';
 
 interface HealthContextValue {
   user: User | null;
@@ -340,7 +348,9 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setProfile(parsed.profile);
           hydratedFromCache = true;
         }
-        if (parsed.labReports) setLabReports(parsed.labReports);
+        if (Array.isArray(parsed.labReports)) {
+          setLabReports(parsed.labReports.map(normalizeLabReport));
+        }
         if (parsed.hydrationLogs) setHydrationLogs(parsed.hydrationLogs);
         if (parsed.sleepLogs) setSleepLogs(parsed.sleepLogs);
         if (parsed.weightLogs) setWeightLogs(parsed.weightLogs);
@@ -396,14 +406,18 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const listenSub = <T extends { id: string }>(
         sub: string,
-        setter: React.Dispatch<React.SetStateAction<T[]>>
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        transform?: (item: T) => T
       ) => {
         const q = query(collection(db, 'users', uid, sub), where('userId', '==', uid));
         unsubs.push(
           onSnapshot(
             q,
             (snap) => {
-              const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+              const items = snap.docs.map((d) => {
+                const raw = { id: d.id, ...d.data() } as T;
+                return transform ? transform(raw) : raw;
+              });
               setter(items);
             },
             (err) => {
@@ -413,7 +427,7 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       };
 
-      listenSub<LabReport>('labReports', setLabReports);
+      listenSub<LabReport>('labReports', setLabReports, normalizeLabReport);
       listenSub<HydrationLog>('hydrationLogs', setHydrationLogs);
       listenSub<SleepLog>('sleepLogs', setSleepLogs);
       listenSub<WeightLog>('weightLogs', setWeightLogs);
@@ -792,9 +806,13 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!user) return;
     const id = makeSafeId('lab');
     const path = `users/${user.uid}/labReports/${id}`;
+    const normalizedReport = {
+      ...report,
+      indicators: Array.isArray(report.indicators) ? report.indicators.map(normalizeLabIndicator) : [],
+    };
     try {
       await setDoc(doc(db, 'users', user.uid, 'labReports', id), {
-        ...stripUndefined(report as unknown as Record<string, unknown>),
+        ...stripUndefined(normalizedReport as unknown as Record<string, unknown>),
         userId: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -808,9 +826,12 @@ export const HealthProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!user) return;
     const path = `users/${user.uid}/labReports/${id}`;
     const { id: _i, userId: _u, createdAt: _c, ...rest } = patch;
+    const normalizedRest = Array.isArray(rest.indicators)
+      ? { ...rest, indicators: rest.indicators.map(normalizeLabIndicator) }
+      : rest;
     try {
       await updateDoc(doc(db, 'users', user.uid, 'labReports', id), {
-        ...stripUndefined(rest as unknown as Record<string, unknown>),
+        ...stripUndefined(normalizedRest as unknown as Record<string, unknown>),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {

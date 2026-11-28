@@ -29,6 +29,7 @@ import {
   exportLabsPDF,
   getLabStatusDisplay,
   getTodayKey,
+  normalizeLabIndicator,
 } from '../lib/healthUtils';
 import {
   ExtractedLabDraft,
@@ -355,17 +356,18 @@ export const ClinicalLabsModule: React.FC = () => {
     const cleaned = formIndicators
       .filter((i) => i.name.trim().length > 0)
       .slice(0, 60)
-      .map((i) => ({
-        ...i,
-        key:
-          i.key ||
-          i.name
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/[^a-z0-9]+/g, '_'),
-        status: classifyLabIndicator({ ...i, status: i.status }),
-      }));
+      .map((i) =>
+        normalizeLabIndicator({
+          ...i,
+          key:
+            i.key ||
+            i.name
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^a-z0-9]+/g, '_'),
+        })
+      );
     if (cleaned.length === 0) {
       setSaveError('Agrega al menos un indicador con nombre y valor antes de guardar.');
       return;
@@ -829,7 +831,7 @@ export const ClinicalLabsModule: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {report.indicators.map((ind, idx) => {
-                            const disp = getLabStatusDisplay(ind.status);
+                            const disp = getLabStatusDisplay(classifyLabIndicator(ind));
                             return (
                               <tr key={`${report.id}-${ind.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                                 <td className="py-2.5 px-4">
@@ -1102,7 +1104,11 @@ export const ClinicalLabsModule: React.FC = () => {
                         value={ind.labRefText}
                         onChange={(e) =>
                           setFormIndicators((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, labRefText: e.target.value } : item))
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, labRefText: e.target.value, labMin: undefined, labMax: undefined }
+                                : item
+                            )
                           )
                         }
                         className="col-span-3 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs"

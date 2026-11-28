@@ -1,5 +1,5 @@
 import { LabIndicator } from '../types/health';
-import { classifyLabIndicator, getTodayKey } from './healthUtils';
+import { getTodayKey, normalizeLabIndicator } from './healthUtils';
 import { auth } from './firebase';
 
 export const LAB_UPLOAD_CATEGORIES = [
@@ -239,7 +239,7 @@ export async function extractLabFromFile(file: File): Promise<ExtractedLabDraft>
         .filter((item) => item && typeof item.name === 'string' && item.name.trim().length > 0)
         .slice(0, 60)
         .map((item) => {
-          const base: Partial<LabIndicator> = {
+          const base: LabIndicator = {
             key: makeIndicatorKey(item.name),
             name: item.name.trim(),
             numericValue:
@@ -257,11 +257,9 @@ export async function extractLabFromFile(file: File): Promise<ExtractedLabDraft>
               typeof item.labMax === 'number' && Number.isFinite(item.labMax)
                 ? item.labMax
                 : undefined,
+            status: 'dentro_rango',
           };
-          return {
-            ...base,
-            status: classifyLabIndicator(base),
-          } as LabIndicator;
+          return normalizeLabIndicator(base);
         })
     : [];
 
