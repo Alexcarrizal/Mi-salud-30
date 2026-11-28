@@ -135,23 +135,93 @@ export function shiftWeekKey(weekKey: string, deltaWeeks: number): string {
   return getISOWeekKeyFromUTC(monday);
 }
 
+const SPANISH_MONTHS_LONG = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+const SPANISH_MONTHS_SHORT = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
 export function formatWeekDateRange(weekKey: string): string {
   const monday = getMondayDateForWeekKey(weekKey);
   const sunday = new Date(monday.getTime() + 6 * 86400000);
-  const fmt = new Intl.DateTimeFormat('es-MX', {
-    timeZone: 'UTC',
-    day: 'numeric',
-    month: 'short',
-  });
-  return `Lun ${fmt.format(monday)} – Dom ${fmt.format(sunday)}`;
+  const mDay = monday.getUTCDate();
+  const mMonth = SPANISH_MONTHS_LONG[monday.getUTCMonth()];
+  const mYear = monday.getUTCFullYear();
+  const sDay = sunday.getUTCDate();
+  const sMonth = SPANISH_MONTHS_LONG[sunday.getUTCMonth()];
+  const sYear = sunday.getUTCFullYear();
+
+  if (mYear !== sYear) {
+    return `Del ${mDay} de ${mMonth} de ${mYear} al ${sDay} de ${sMonth} de ${sYear}`;
+  }
+  if (monday.getUTCMonth() === sunday.getUTCMonth()) {
+    return `Del ${mDay} al ${sDay} de ${mMonth}`;
+  }
+  return `Del ${mDay} de ${mMonth} al ${sDay} de ${sMonth}`;
+}
+
+export function formatWeekFullSpan(weekKey: string): string {
+  const monday = getMondayDateForWeekKey(weekKey);
+  const sunday = new Date(monday.getTime() + 6 * 86400000);
+  const mDay = monday.getUTCDate();
+  const mMonth = SPANISH_MONTHS_LONG[monday.getUTCMonth()];
+  const sDay = sunday.getUTCDate();
+  const sMonth = SPANISH_MONTHS_LONG[sunday.getUTCMonth()];
+  return `Inicia lunes ${mDay} de ${mMonth} · Termina domingo ${sDay} de ${sMonth}`;
+}
+
+export function getWeekRelativeLabel(weekKey: string): string {
+  const current = getISOWeekKey();
+  const currentMon = getMondayDateForWeekKey(current).getTime();
+  const targetMon = getMondayDateForWeekKey(weekKey).getTime();
+  const diffWeeks = Math.round((targetMon - currentMon) / (7 * 86400000));
+  if (diffWeeks === 0) return 'Semana actual';
+  if (diffWeeks === 1) return 'Próxima semana';
+  if (diffWeeks === -1) return 'Semana anterior';
+  if (diffWeeks > 1) return `En ${diffWeeks} semanas`;
+  return `Hace ${Math.abs(diffWeeks)} semanas`;
 }
 
 export function formatWeekLabel(weekKey: string): string {
-  const current = getISOWeekKey();
-  if (weekKey === current) return `Semana actual (${weekKey})`;
-  if (weekKey === shiftWeekKey(current, -1)) return `Semana anterior (${weekKey})`;
-  if (weekKey === shiftWeekKey(current, 1)) return `Próxima semana (${weekKey})`;
-  return `Semana ${weekKey}`;
+  const range = formatWeekDateRange(weekKey);
+  return `Semana ${range.charAt(0).toLowerCase()}${range.slice(1)}`;
+}
+
+export function formatDayDateInWeek(weekKey: string, dayKey: DayKey): { short: string; full: string } {
+  const idx = DAY_KEYS.indexOf(dayKey);
+  const monday = getMondayDateForWeekKey(weekKey);
+  const d = new Date(monday.getTime() + Math.max(0, idx) * 86400000);
+  const day = d.getUTCDate();
+  const shortMonth = SPANISH_MONTHS_SHORT[d.getUTCMonth()];
+  const longMonth = SPANISH_MONTHS_LONG[d.getUTCMonth()];
+  return {
+    short: `${day} ${shortMonth}`,
+    full: `${DAY_LABELS[dayKey]} ${day} de ${longMonth}`,
+  };
 }
 
 export function calculateBMI(weightKg: number, heightCm: number): number {
@@ -785,9 +855,12 @@ export function exportLabsPDF(profile: UserProfile, reports: LabReport[]): void 
 export function exportWeeklyMenuPDF(menu: WeeklyMenu): void {
   const doc = new jsPDF();
   let y = 18;
-  doc.setFontSize(16);
-  doc.text(`Mi Salud 360 — Menú Semanal (${menu.weekKey})`, 14, y);
-  y += 8;
+  doc.setFontSize(14);
+  doc.text(`Mi Salud 360 — Menú Semanal`, 14, y);
+  y += 6;
+  doc.setFontSize(10);
+  doc.text(`${formatWeekLabel(menu.weekKey)} (${formatWeekFullSpan(menu.weekKey)})`, 14, y);
+  y += 6;
   doc.setFontSize(9);
   doc.text('Estimaciones nutricionales aproximadas · Diseñado para preparaciones sencillas y económicas en México.', 14, y);
   y += 10;
@@ -822,9 +895,12 @@ export function exportWeeklyMenuPDF(menu: WeeklyMenu): void {
 export function exportShoppingListPDF(items: ComputedShoppingEntry[], weekKey: string): void {
   const doc = new jsPDF();
   let y = 18;
-  doc.setFontSize(16);
-  doc.text(`Mi Salud 360 — Lista de Compras (${weekKey})`, 14, y);
-  y += 8;
+  doc.setFontSize(14);
+  doc.text(`Mi Salud 360 — Lista de Compras`, 14, y);
+  y += 6;
+  doc.setFontSize(10);
+  doc.text(`${formatWeekLabel(weekKey)} (${formatWeekFullSpan(weekKey)})`, 14, y);
+  y += 6;
   const estTotal = items.reduce((a, b) => a + b.estimatedPrice, 0);
   doc.setFontSize(10);
   doc.text(`Presupuesto estimado: $${estTotal} MXN | Productos pendientes: ${items.filter((i) => !i.purchased).length}`, 14, y);

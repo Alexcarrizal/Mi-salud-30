@@ -19,10 +19,11 @@ import {
   ComputedShoppingEntry,
   computeShoppingList,
   exportShoppingListPDF,
-  formatWeekDateRange,
+  formatWeekFullSpan,
   formatWeekLabel,
   getISOWeekKey,
   getTodayKey,
+  getWeekRelativeLabel,
   shiftWeekKey,
 } from '../lib/healthUtils';
 import { INITIAL_WEEKLY_MENU_DAYS } from '../data/initialClinicalData';
@@ -243,7 +244,7 @@ export const ShoppingModule: React.FC = () => {
   const buildPlainTextList = () => {
     const lines = [
       `Mi Salud 360 — Lista de compras`,
-      `${formatWeekLabel(selectedWeekKey)} (${formatWeekDateRange(selectedWeekKey)})`,
+      `${formatWeekLabel(selectedWeekKey)} (${formatWeekFullSpan(selectedWeekKey)})`,
       `Estimado: $${Math.round(totalEstimated)} MXN`,
       '',
     ];
@@ -347,7 +348,9 @@ export const ShoppingModule: React.FC = () => {
                   {formatWeekLabel(selectedWeekKey)}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {formatWeekDateRange(selectedWeekKey)} ·{' '}
+                  {getWeekRelativeLabel(selectedWeekKey)} · {formatWeekFullSpan(selectedWeekKey)}
+                </p>
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
                   {savedMenuForWeek ? 'Menú personalizado guardado' : 'Menú base listo para planear'}
                 </p>
               </div>

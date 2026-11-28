@@ -20,9 +20,11 @@ import {
   DAY_KEYS,
   DAY_LABELS,
   exportWeeklyMenuPDF,
-  formatWeekDateRange,
+  formatDayDateInWeek,
+  formatWeekFullSpan,
   formatWeekLabel,
   getISOWeekKey,
+  getWeekRelativeLabel,
   shiftWeekKey,
 } from '../lib/healthUtils';
 import { getRecipeById, RECIPES_CATALOG } from '../data/recipesCatalog';
@@ -325,7 +327,9 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
           </button>
           <div className="px-2 min-w-0">
             <p className="text-sm font-bold text-slate-900 dark:text-white">{formatWeekLabel(selectedWeekKey)}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{formatWeekDateRange(selectedWeekKey)}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {getWeekRelativeLabel(selectedWeekKey)} · {formatWeekFullSpan(selectedWeekKey)}
+            </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
               <button
                 type="button"
@@ -405,28 +409,38 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
 
       {/* Day Selector Bar */}
       <div className="grid grid-cols-7 gap-1.5 overflow-x-auto pb-1">
-        {DAY_KEYS.map((dk) => (
-          <button
-            key={dk}
-            type="button"
-            onClick={() => setActiveDay(dk)}
-            className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-              activeDay === dk
-                ? 'bg-emerald-600 text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
-            }`}
-          >
-            <span className="hidden sm:inline">{DAY_LABELS[dk]}</span>
-            <span className="sm:hidden">{DAY_LABELS[dk].slice(0, 3)}</span>
-          </button>
-        ))}
+        {DAY_KEYS.map((dk) => {
+          const dayDate = formatDayDateInWeek(selectedWeekKey, dk);
+          return (
+            <button
+              key={dk}
+              type="button"
+              onClick={() => setActiveDay(dk)}
+              className={`min-h-[50px] px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap flex flex-col items-center justify-center ${
+                activeDay === dk
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
+              }`}
+            >
+              <span className="hidden sm:inline">{DAY_LABELS[dk]}</span>
+              <span className="sm:hidden">{DAY_LABELS[dk].slice(0, 3)}</span>
+              <span
+                className={`text-[10px] font-normal mt-0.5 tabular-nums ${
+                  activeDay === dk ? 'text-emerald-100' : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {dayDate.short}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Selected Day Meals */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-            {DAY_LABELS[activeDay]}
+            {formatDayDateInWeek(selectedWeekKey, activeDay).full}
           </h2>
           <button
             type="button"
