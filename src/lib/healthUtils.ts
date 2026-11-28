@@ -76,7 +76,9 @@ export function getCurrentHHMM(timezone = 'America/Mexico_City'): string {
       hour12: false,
     }).formatToParts(new Date());
     const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
-    return `${get('hour')}:${get('minute')}`;
+    const rawHour = get('hour');
+    const hour = rawHour === '24' ? '00' : rawHour;
+    return `${hour}:${get('minute')}`;
   } catch {
     return new Date().toTimeString().slice(0, 5);
   }

@@ -28,8 +28,10 @@ import { HealthProvider, useHealth } from './context/HealthContext';
 import { AuthGate } from './components/AuthGate';
 import { OnboardingModal } from './components/OnboardingModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { HydrationReminderManager } from './components/HydrationReminderManager';
 import { ModuleId } from './types/health';
 import { getCurrentHHMM, getTodayKey } from './lib/healthUtils';
+import { savePendingSnooze } from './lib/hydrationNotifications';
 import { authedFetch } from './lib/apiClient';
 
 import { DashboardModule } from './modules/DashboardModule';
@@ -146,6 +148,7 @@ const AppShell: React.FC = () => {
 
     const snooze = parseInt(params.get('snooze') || '', 10);
     if (Number.isFinite(snooze) && snooze > 0 && snooze <= 60) {
+      savePendingSnooze(user.uid, snooze, 250);
       void authedFetch('/api/push/snooze', {
         method: 'POST',
         body: JSON.stringify({ minutes: snooze, amountMl: 250 }),
@@ -155,7 +158,7 @@ const AppShell: React.FC = () => {
   }, [user, needsEmailVerification, profile, addHydrationLog]);
 
   useEffect(() => {
-    if (!('serviceWorker' in navigator) || !profile) return;
+    if (!('serviceWorker' in navigator) || !profile || !user) return;
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (!data || data.type !== 'NOTIFICATION_ACTION') return;
@@ -172,15 +175,16 @@ const AppShell: React.FC = () => {
         setActiveModule('hidratacion');
       } else if (data.action === 'snooze10' || data.action === 'snooze30') {
         const mins = data.action === 'snooze30' ? 30 : 10;
+        savePendingSnooze(user.uid, mins, Number(data.amountMl) || 250);
         void authedFetch('/api/push/snooze', {
           method: 'POST',
-          body: JSON.stringify({ minutes: mins, amountMl: 250 }),
+          body: JSON.stringify({ minutes: mins, amountMl: Number(data.amountMl) || 250 }),
         });
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [profile, addHydrationLog]);
+  }, [user, profile, addHydrationLog]);
 
   if (authLoading) {
     return (
@@ -379,6 +383,7 @@ const AppShell: React.FC = () => {
         </header>
 
         <OfflineIndicator />
+        <HydrationReminderManager />
 
         {syncError && (
           <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 no-print">

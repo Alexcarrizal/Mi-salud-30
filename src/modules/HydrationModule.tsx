@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellRing,
@@ -23,8 +23,14 @@ import {
   ReferenceLine,
 } from 'recharts';
 import { useHealth } from '../context/HealthContext';
-import { getCurrentHHMM, getTodayKey, playSoftAlertTone } from '../lib/healthUtils';
-import { authedFetch, urlBase64ToUint8Array } from '../lib/apiClient';
+import { getCurrentHHMM, getTodayKey } from '../lib/healthUtils';
+import { authedFetch } from '../lib/apiClient';
+import {
+  getNextScheduledHydrationSlot,
+  getNotificationPermissionState,
+  sendTestHydrationNotification,
+  syncWebPushSubscription,
+} from '../lib/hydrationNotifications';
 import { HydrationSlot } from '../types/health';
 
 const DRINK_TYPES = [
@@ -58,7 +64,19 @@ export const HydrationModule: React.FC = () => {
   const [pushStatus, setPushStatus] = useState<string>('');
   const [pushBusy, setPushBusy] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
-  const [inAppReminder, setInAppReminder] = useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermissionState()
+  );
+  const [nowClock, setNowClock] = useState<string>(() => getCurrentHHMM(tz));
+
+  useEffect(() => {
+    const tick = () => {
+      setNowClock(getCurrentHHMM(tz));
+      setNotifPerm(getNotificationPermissionState());
+    };
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, [tz]);
 
   // Sleep & Nocturia log state
   const [bedTime, setBedTime] = useState(profile?.sleepTime || '23:00');
@@ -126,7 +144,6 @@ export const HydrationModule: React.FC = () => {
       hydrationFactor: selectedDrink.factor,
       effectiveMl: Math.round(amountMl * selectedDrink.factor),
     });
-    setInAppReminder(null);
   };
 
   const handleCustomSubmit = async (e: React.FormEvent) => {
@@ -156,58 +173,16 @@ export const HydrationModule: React.FC = () => {
     setPushBusy(true);
     setPushStatus('');
     try {
-      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-        setPushStatus(
-          'Tu navegador actual no soporta notificaciones Push en segundo plano. Puedes usar el archivo de calendario (.ics) o instalar la app en tu teléfono.'
-        );
-        setPushBusy(false);
-        return;
-      }
-
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') {
-        setPushStatus('Permiso de notificaciones no concedido. Actívalo en los ajustes del navegador o descarga los recordatorios .ics.');
-        setPushBusy(false);
-        return;
-      }
-
-      const keyResp = await fetch('/api/push/vapid-public-key');
-      const { publicKey } = await keyResp.json();
-      if (!publicKey) {
-        setPushStatus('No se pudo obtener la clave VAPID del servidor.');
-        setPushBusy(false);
-        return;
-      }
-
-      const reg = await navigator.serviceWorker.ready;
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource,
-        });
-      }
-
-      const resp = await authedFetch('/api/push/subscribe', {
-        method: 'POST',
-        body: JSON.stringify({
-          subscription: sub.toJSON(),
-          schedule: profile.hydrationSchedule,
-          timezone: profile.timezone,
-          nightStartTime: profile.nightProtection.quietStart,
-          nightProtectionEnabled: profile.nightProtection.enabled,
-          goalReachedToday: todayEffectiveMl >= goalMl,
-          hideSensitiveNotifications: profile.hideSensitiveNotifications,
-        }),
+      const result = await syncWebPushSubscription(profile, todayEffectiveMl >= goalMl, {
+        requestPermission: true,
+        showConfirmationNotification: true,
       });
-
-      if (resp.ok) {
-        setPushStatus('Recordatorios Push sincronizados correctamente con tu horario diurno.');
-      } else {
-        setPushStatus('No se pudo registrar la suscripción en el servidor.');
-      }
+      setNotifPerm(result.permission);
+      setPushStatus(result.message);
     } catch {
-      setPushStatus('Ocurrió un inconveniente al activar Web Push. Puedes probar las alertas en pantalla o el calendario .ics.');
+      setPushStatus(
+        'Ocurrió un inconveniente al activar las notificaciones. Revisa los permisos del navegador o usa el calendario .ics.'
+      );
     } finally {
       setPushBusy(false);
     }
@@ -215,38 +190,26 @@ export const HydrationModule: React.FC = () => {
 
   const handleTestPush = async () => {
     setPushBusy(true);
-    playSoftAlertTone();
-    setInAppReminder('Hora de hidratarte: toma 250 ml de agua natural para cuidar tu bienestar.');
     try {
-      const resp = await authedFetch('/api/push/test', { method: 'POST' });
-      if (resp.ok) {
-        setPushStatus('Notificación de prueba enviada (revisa la barra del sistema o el aviso en pantalla).');
-      } else {
-        setPushStatus('Mostramos el aviso de prueba en pantalla. Activa Push primero para recibirlo también con la app cerrada.');
-      }
+      const result = await sendTestHydrationNotification(profile);
+      setNotifPerm(getNotificationPermissionState());
+      setPushStatus(result.message);
     } catch {
-      setPushStatus('Aviso de prueba activado en pantalla.');
+      setPushStatus('Mostramos el aviso de prueba en pantalla.');
     } finally {
       setPushBusy(false);
     }
   };
 
-  const handleSnooze = async (minutes: 10 | 30) => {
-    setInAppReminder(null);
-    setPushStatus(`Recordatorio pospuesto ${minutes} minutos.`);
-    try {
-      await authedFetch('/api/push/snooze', {
-        method: 'POST',
-        body: JSON.stringify({ minutes }),
-      });
-    } catch {
-      // local fallback timer
-      window.setTimeout(() => {
-        playSoftAlertTone();
-        setInAppReminder('Recordatorio pospuesto: ¿ya pudiste tomar un vaso de agua natural?');
-      }, minutes * 60 * 1000);
-    }
-  };
+  const nextScheduledSlot = useMemo(
+    () =>
+      getNextScheduledHydrationSlot(
+        profile?.hydrationSchedule,
+        nowClock,
+        profile?.nightProtection
+      ),
+    [profile?.hydrationSchedule, profile?.nightProtection, nowClock]
+  );
 
   const handleDownloadICS = async () => {
     if (!profile) return;
@@ -322,45 +285,7 @@ export const HydrationModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Interactive In-App Reminder Banner */}
-      {inAppReminder && (
-        <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <BellRing className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-            <p className="text-sm font-medium text-sky-950 dark:text-sky-100">{inAppReminder}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleQuickAdd(250)}
-              className="min-h-[40px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold"
-            >
-              Ya tomé agua (+250 ml)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSnooze(10)}
-              className="min-h-[40px] px-3 rounded-xl border border-sky-300 dark:border-sky-700 text-xs font-medium text-sky-900 dark:text-sky-200"
-            >
-              10 min
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSnooze(30)}
-              className="min-h-[40px] px-3 rounded-xl border border-sky-300 dark:border-sky-700 text-xs font-medium text-sky-900 dark:text-sky-200"
-            >
-              30 min
-            </button>
-            <button
-              type="button"
-              onClick={() => setInAppReminder(null)}
-              className="min-h-[40px] px-3 rounded-xl text-xs text-slate-500 dark:text-slate-400"
-            >
-              Omitir
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Global reminder banner is mounted in AppShell (HydrationReminderManager) */}
 
       {/* Main Bottle + Quick Log Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -639,6 +564,40 @@ export const HydrationModule: React.FC = () => {
             </div>
           </div>
 
+          {/* Live Notification & Next Alarm Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3">
+            <div>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Permiso del dispositivo</p>
+              <p
+                className={`text-xs font-semibold mt-0.5 ${
+                  notifPerm === 'granted'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : notifPerm === 'denied'
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-amber-700 dark:text-amber-400'
+                }`}
+              >
+                {notifPerm === 'granted'
+                  ? 'Notificaciones activas'
+                  : notifPerm === 'denied'
+                  ? 'Bloqueadas en el navegador'
+                  : notifPerm === 'unsupported'
+                  ? 'Solo avisos dentro de la app'
+                  : 'Pendiente de activar'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Próximo recordatorio</p>
+              <p className="text-xs font-semibold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                {todayEffectiveMl >= goalMl
+                  ? 'Meta de hoy completada'
+                  : nextScheduledSlot
+                  ? `${nextScheduledSlot.isTomorrow ? 'Mañana' : 'Hoy'} a las ${nextScheduledSlot.slot.time} · ${nextScheduledSlot.slot.amountMl} ml`
+                  : 'Sin horarios activos'}
+              </p>
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -647,13 +606,13 @@ export const HydrationModule: React.FC = () => {
               className="min-h-[44px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               <BellRing className="w-4 h-4" />
-              Activar / sincronizar Push
+              {notifPerm === 'granted' ? 'Sincronizar notificaciones' : 'Activar notificaciones'}
             </button>
             <button
               type="button"
               disabled={pushBusy}
               onClick={handleTestPush}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
             >
               <Volume2 className="w-4 h-4 text-sky-600" />
               Probar notificación
@@ -661,7 +620,7 @@ export const HydrationModule: React.FC = () => {
             <button
               type="button"
               onClick={handleDownloadICS}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
             >
               <Calendar className="w-4 h-4 text-emerald-600" />
               Descargar .ics
@@ -669,7 +628,7 @@ export const HydrationModule: React.FC = () => {
           </div>
 
           {pushStatus && (
-            <p className="text-xs text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 rounded-xl p-3">
+            <p className="text-xs text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 rounded-xl p-3 leading-relaxed">
               {pushStatus}
             </p>
           )}

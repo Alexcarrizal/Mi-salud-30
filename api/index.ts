@@ -179,6 +179,7 @@ interface StoredPushSub {
   timezone: string;
   schedule: HydrationReminderSlot[];
   nightStartTime: string;
+  nightEndTime: string;
   nightProtectionEnabled: boolean;
   goalReachedToday: boolean;
   hideSensitiveNotifications: boolean;
@@ -187,6 +188,21 @@ interface StoredPushSub {
 
 const pushSubscribers = new Map<string, StoredPushSub>();
 const snoozeTimers = new Map<string, NodeJS.Timeout>();
+
+function parseHHMMToMinutesServer(hhmm: string): number {
+  const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return -1;
+  return (Number(m[1]) % 24) * 60 + Number(m[2]);
+}
+
+function isQuietHourServer(hhmm: string, startHHMM: string, endHHMM: string): boolean {
+  const cur = parseHHMMToMinutesServer(hhmm);
+  const start = parseHHMMToMinutesServer(startHHMM || '20:30');
+  const end = parseHHMMToMinutesServer(endHHMM || '07:00');
+  if (cur < 0 || start < 0 || end < 0 || start === end) return false;
+  if (start > end) return cur >= start || cur < end;
+  return cur >= start && cur < end;
+}
 
 function getTimeInTimezone(tz: string): { hhmm: string; dateKey: string } {
   try {
@@ -201,9 +217,11 @@ function getTimeInTimezone(tz: string): { hhmm: string; dateKey: string } {
       hour12: false,
     }).formatToParts(now);
     const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    const rawHour = get('hour');
+    const hour = rawHour === '24' ? '00' : rawHour;
     return {
       dateKey: `${get('year')}-${get('month')}-${get('day')}`,
-      hhmm: `${get('hour')}:${get('minute')}`,
+      hhmm: `${hour}:${get('minute')}`,
     };
   } catch {
     const now = new Date();
@@ -223,7 +241,10 @@ if (!process.env.VERCEL && vapidKeys) {
       const minuteKey = `${dateKey}_${hhmm}`;
       if (entry.lastSentMinuteKey === minuteKey) continue;
 
-      if (entry.nightProtectionEnabled && entry.nightStartTime && hhmm >= entry.nightStartTime) {
+      if (
+        entry.nightProtectionEnabled &&
+        isQuietHourServer(hhmm, entry.nightStartTime, entry.nightEndTime)
+      ) {
         continue;
       }
 
@@ -266,14 +287,16 @@ app.get('/api/push/vapid-public-key', (_req, res) => {
   return res.json({ publicKey: vapidKeys.publicKey });
 });
 
-const pushSubscribeSchema = z.object({
-  subscription: z.object({
-    endpoint: z.string().url(),
-    keys: z.object({
-      p256dh: z.string().min(1),
-      auth: z.string().min(1),
-    }),
+const pushSubscriptionObjectSchema = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({
+    p256dh: z.string().min(1),
+    auth: z.string().min(1),
   }),
+});
+
+const pushSubscribeSchema = z.object({
+  subscription: pushSubscriptionObjectSchema,
   timezone: z.string().max(80).default('America/Mexico_City'),
   schedule: z
     .array(
@@ -285,7 +308,8 @@ const pushSubscribeSchema = z.object({
       })
     )
     .max(24),
-  nightStartTime: z.string().regex(/^\d{2}:\d{2}$/).default('20:00'),
+  nightStartTime: z.string().regex(/^\d{2}:\d{2}$/).default('20:30'),
+  nightEndTime: z.string().regex(/^\d{2}:\d{2}$/).default('07:00'),
   nightProtectionEnabled: z.boolean().default(true),
   goalReachedToday: z.boolean().default(false),
   hideSensitiveNotifications: z.boolean().default(true),
@@ -297,22 +321,44 @@ app.post('/api/push/subscribe', verifyFirebaseAuth, (req: AuthedRequest, res) =>
     return res.status(400).json({ error: 'Datos de suscripción push inválidos.' });
   }
   pushSubscribers.set(req.uid!, parsed.data);
-  return res.json({ ok: true, scheduledSlots: parsed.data.schedule.filter((s) => s.enabled).length });
+  return res.json({
+    ok: true,
+    scheduledSlots: parsed.data.schedule.filter((s) => s.enabled).length,
+    serverPersistent: !process.env.VERCEL,
+    hasPersistentVapid: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
+  });
 });
 
+const pushTestSchema = z
+  .object({
+    subscription: pushSubscriptionObjectSchema.optional(),
+    hideSensitiveNotifications: z.boolean().optional(),
+  })
+  .optional();
+
 app.post('/api/push/test', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
-  const entry = pushSubscribers.get(req.uid!);
-  if (!entry) {
+  if (!vapidKeys) {
+    return res.status(503).json({ error: 'Las notificaciones push no están disponibles en este entorno.' });
+  }
+  const parsedBody = pushTestSchema.safeParse(req.body);
+  const storedEntry = pushSubscribers.get(req.uid!);
+  const targetSub = storedEntry?.subscription || (parsedBody.success ? parsedBody.data?.subscription : undefined);
+  const hideSensitive =
+    storedEntry?.hideSensitiveNotifications ??
+    (parsedBody.success ? parsedBody.data?.hideSensitiveNotifications : undefined) ??
+    true;
+
+  if (!targetSub) {
     return res.status(404).json({ error: 'Primero activa las notificaciones push en este dispositivo.' });
   }
   try {
-    const body = entry.hideSensitiveNotifications
-      ? 'Notificación de prueba de Mi Salud 360 (detalles clínicos ocultos en pantalla bloqueada).'
+    const body = hideSensitive
+      ? 'Notificación de prueba de Mi Salud 360: toma 250 ml de agua natural.'
       : 'Prueba exitosa: aquí recibirás tus recordatorios de hidratación (250 ml).';
     await webpush.sendNotification(
-      entry.subscription,
+      targetSub,
       JSON.stringify({
-        title: 'Mi Salud 360 — Prueba',
+        title: 'Mi Salud 360 — Recordatorio de agua',
         body,
         type: 'hydration',
         amountMl: 250,
