@@ -30,8 +30,13 @@ import {
   getLabStatusDisplay,
   getTodayKey,
 } from '../lib/healthUtils';
-import { authedFetch } from '../lib/apiClient';
+import {
+  ExtractedLabDraft,
+  extractLabFromFile,
+  FileQueueItem,
+} from '../lib/labUploadUtils';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { MultiLabBatchQueue } from '../components/MultiLabBatchQueue';
 
 export const ClinicalLabsModule: React.FC = () => {
   const { profile, labReports, addLabReport, updateLabReport, deleteLabReport } = useHealth();
@@ -67,6 +72,8 @@ export const ClinicalLabsModule: React.FC = () => {
   const [ocrError, setOcrError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [batchQueue, setBatchQueue] = useState<FileQueueItem[]>([]);
+  const [batchSaving, setBatchSaving] = useState(false);
 
   // Quick renal follow-up form (TFGe + Albúmina/Creatinina)
   const [showRenalQuick, setShowRenalQuick] = useState(false);
@@ -170,6 +177,7 @@ export const ClinicalLabsModule: React.FC = () => {
     setOcrNotice('');
     setOcrError('');
     setSaveError('');
+    setBatchQueue([]);
     setFormIndicators([
       {
         key: 'indicador_1',
@@ -204,160 +212,79 @@ export const ClinicalLabsModule: React.FC = () => {
     setShowAddModal(true);
   };
 
-  const isPdfFile = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-  const isImageFile = (file: File) =>
-    file.type.startsWith('image/') ||
-    /\.(jpe?g|png|webp|bmp|gif|jfif|heic|heif)$/i.test(file.name);
-
-  const prepareFilePayload = async (file: File): Promise<{ base64: string; mimeType: string }> => {
-    const standardImageMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
-    const pdf = isPdfFile(file);
-    // Compress large or non-standard photos so the JSON payload fits cleanly inside Vercel limits
-    if (!pdf && (file.size > 850 * 1024 || !standardImageMimes.has(file.type))) {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
-        reader.readAsDataURL(file);
-      });
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () =>
-          reject(
-            new Error(
-              'El navegador no pudo abrir este formato de imagen. Intenta guardarla como JPG o PNG y súbela de nuevo.'
-            )
-          );
-        image.src = dataUrl;
-      });
-      const maxDim = 1600;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.82);
-        return {
-          base64: compressed.includes(',') ? compressed.split(',')[1] : compressed,
-          mimeType: 'image/jpeg',
-        };
-      }
-    }
-
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        resolve(res.includes(',') ? res.split(',')[1] : res);
-      };
-      reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-      reader.readAsDataURL(file);
-    });
-    return { base64, mimeType: pdf ? 'application/pdf' : file.type || 'image/jpeg' };
-  };
-
-  const processSelectedLabFile = async (file: File) => {
+  const runBatchQueueItems = async (itemsToRun: FileQueueItem[]) => {
+    setOcrLoading(true);
     setOcrError('');
     setOcrNotice('');
     setSaveError('');
-    const pdf = isPdfFile(file);
-    const img = isImageFile(file);
-    if (!pdf && !img) {
-      setOcrError('Sube una fotografía (JPG, PNG, WebP) o un archivo PDF.');
-      return;
-    }
-    const maxBytes = pdf ? 3.2 * 1024 * 1024 : 15 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setOcrError(
-        pdf
-          ? 'El PDF supera los 3.2 MB. Comprímelo o toma una foto clara de cada hoja.'
-          : 'La imagen es demasiado grande. Intenta con una foto menor a 15 MB.'
+
+    for (let idx = 0; idx < itemsToRun.length; idx++) {
+      const current = itemsToRun[idx];
+      setBatchQueue((prev) =>
+        prev.map((q) => (q.id === current.id ? { ...q, status: 'processing', error: undefined } : q))
       );
+
+      try {
+        const draft = await extractLabFromFile(current.file);
+        setBatchQueue((prev) =>
+          prev.map((q) =>
+            q.id === current.id
+              ? {
+                  ...q,
+                  status: 'done',
+                  category: draft.category,
+                  indicatorCount: draft.indicators.length,
+                  extracted: draft,
+                  error: undefined,
+                }
+              : q
+          )
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo procesar este archivo.';
+        setBatchQueue((prev) =>
+          prev.map((q) => (q.id === current.id ? { ...q, status: 'error', error: msg } : q))
+        );
+      }
+
+      if (idx < itemsToRun.length - 1) {
+        await new Promise((r) => setTimeout(r, 650));
+      }
+    }
+
+    setOcrLoading(false);
+  };
+
+  const processSelectedFiles = async (files: File[], freshBatch = false) => {
+    if (files.length === 0) return;
+    setOcrError('');
+    setOcrNotice('');
+    setSaveError('');
+
+    if (files.length > 1 || (!freshBatch && batchQueue.length > 0)) {
+      const newItems: FileQueueItem[] = files.map((file, i) => ({
+        id: `labq_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        file,
+        status: 'pending',
+      }));
+      setBatchQueue((prev) => (freshBatch ? newItems : [...prev, ...newItems]));
+      await runBatchQueueItems(newItems);
       return;
     }
 
+    const file = files[0];
     setOcrLoading(true);
     setFormAttachmentName(file.name.slice(0, 200));
     try {
-      const { base64, mimeType } = await prepareFilePayload(file);
-
-      const resp = await authedFetch('/api/ai/extract-lab', {
-        method: 'POST',
-        body: JSON.stringify({ fileBase64: base64, mimeType }),
-      });
-
-      const rawText = await resp.text();
-      let data: { error?: string; extracted?: Record<string, unknown> } = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        if (resp.status === 413) {
-          throw new Error('El archivo es demasiado pesado para procesarlo. Comprime el PDF o toma una foto más ligera.');
-        }
-        if (resp.status === 504) {
-          throw new Error('El análisis tardó demasiado tiempo. Intenta subir una foto más nítida o por hoja.');
-        }
-        throw new Error(
-          `El servidor devolvió una respuesta inesperada (HTTP ${resp.status}). Puedes intentar de nuevo o capturar los valores manualmente abajo.`
-        );
-      }
-
-      if (!resp.ok) throw new Error(data.error || `No se pudo extraer el estudio (HTTP ${resp.status}).`);
-
-      const ext = (data.extracted || {}) as {
-        date?: string;
-        labName?: string;
-        category?: string;
-        fasting?: boolean;
-        indicators?: Array<{
-          name: string;
-          numericValue?: number;
-          textValue?: string;
-          unit?: string;
-          labRefText?: string;
-          labMin?: number;
-          labMax?: number;
-        }>;
-      };
-      if (ext.date && /^\d{4}-\d{2}-\d{2}$/.test(ext.date)) setFormDate(ext.date);
-      if (ext.labName) setFormLabName(ext.labName);
-      if (ext.category) setFormCategory(ext.category);
-      if (typeof ext.fasting === 'boolean') setFormFasting(ext.fasting);
-      if (Array.isArray(ext.indicators) && ext.indicators.length > 0) {
-        const mapped: LabIndicator[] = ext.indicators.slice(0, 60).map((item) => {
-          const key = item.name
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/[^a-z0-9]+/g, '_')
-            .replace(/^_|_$/g, '');
-          const base: Partial<LabIndicator> = {
-            key: key || 'indicador',
-            name: item.name,
-            numericValue: typeof item.numericValue === 'number' ? item.numericValue : undefined,
-            textValue: item.textValue || undefined,
-            unit: item.unit || '',
-            labRefText: item.labRefText || '',
-            labMin: typeof item.labMin === 'number' ? item.labMin : undefined,
-            labMax: typeof item.labMax === 'number' ? item.labMax : undefined,
-          };
-          return {
-            ...base,
-            status: classifyLabIndicator(base),
-          } as LabIndicator;
-        });
-        setFormIndicators(mapped);
-        setOcrNotice(
-          'Valores extraídos automáticamente. Revisa cada cifra y rango de referencia antes de confirmar y guardar.'
-        );
-      } else {
-        setOcrError('No se detectaron indicadores claros en el archivo. Puedes ingresarlos manualmente abajo.');
-      }
+      const draft = await extractLabFromFile(file);
+      setFormDate(draft.date);
+      setFormLabName(draft.labName);
+      setFormCategory(draft.category);
+      setFormFasting(draft.fasting);
+      setFormIndicators(draft.indicators);
+      setOcrNotice(
+        'Valores extraídos automáticamente. Revisa cada cifra y rango de referencia antes de confirmar y guardar.'
+      );
     } catch (err) {
       setOcrError(err instanceof Error ? err.message : 'Error al procesar el documento.');
     } finally {
@@ -365,20 +292,61 @@ export const ClinicalLabsModule: React.FC = () => {
     }
   };
 
+  const handleRetryQueueItem = async (itemId: string) => {
+    const target = batchQueue.find((q) => q.id === itemId);
+    if (!target) return;
+    await runBatchQueueItems([target]);
+  };
+
+  const handleSaveAllBatchDrafts = async (drafts: ExtractedLabDraft[]) => {
+    if (drafts.length === 0) return;
+    setBatchSaving(true);
+    setOcrError('');
+    setSaveError('');
+    try {
+      for (const draft of drafts) {
+        await addLabReport({
+          date: draft.date,
+          labName: draft.labName.slice(0, 160),
+          category: draft.category.slice(0, 80),
+          fasting: draft.fasting,
+          indicators: draft.indicators.slice(0, 60),
+          medicalNotes: draft.medicalNotes.slice(0, 2000),
+          attachmentName: draft.attachmentNames.join(', ').slice(0, 200),
+        });
+      }
+      const hasRemainingErrors = batchQueue.some((q) => q.status === 'error');
+      setBatchQueue((prev) => prev.filter((q) => q.status === 'error'));
+      if (!hasRemainingErrors) {
+        setShowAddModal(false);
+        setSubTab('expediente');
+      } else {
+        setOcrNotice(
+          `Se guardaron ${drafts.length} estudios. Puedes reintentar las imágenes marcadas con error.`
+        );
+      }
+    } catch (err) {
+      console.error('Error saving batch lab reports:', err);
+      setSaveError('No se pudieron guardar todos los estudios en la nube. Intenta de nuevo.');
+    } finally {
+      setBatchSaving(false);
+    }
+  };
+
   const handleFileOCR = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
-    await processSelectedLabFile(file);
+    if (files.length === 0) return;
+    await processSelectedFiles(files, false);
   };
 
   const handleDirectUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     resetCreateForm();
     setShowAddModal(true);
-    await processSelectedLabFile(file);
+    await processSelectedFiles(files, true);
   };
 
   const handleSaveReport = async (e: React.FormEvent) => {
@@ -533,16 +501,17 @@ export const ClinicalLabsModule: React.FC = () => {
               Sube tus análisis clínicos en PDF o fotografía
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
-              Adjunta tu estudio de laboratorio (PDF, JPG, PNG o WebP) para extraer los valores automáticamente y confirmarlos antes de guardar, o captúralos manualmente.
+              Adjunta una o varias fotografías a la vez (o archivos PDF) para extraer todos tus valores automáticamente, agrupar páginas del mismo estudio y guardarlos con un clic.
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <label className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap">
             <FileUp className="w-4 h-4" />
-            <span>Subir PDF o foto</span>
+            <span>Subir fotos o PDF</span>
             <input
               type="file"
+              multiple
               accept="image/*,.pdf,application/pdf"
               onChange={handleDirectUpload}
               className="hidden"
@@ -597,9 +566,10 @@ export const ClinicalLabsModule: React.FC = () => {
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                 <label className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
                   <FileUp className="w-4 h-4" />
-                  <span>Subir mi primer estudio (PDF o foto)</span>
+                  <span>Subir mis estudios (varias fotos o PDF)</span>
                   <input
                     type="file"
+                    multiple
                     accept="image/*,.pdf,application/pdf"
                     onChange={handleDirectUpload}
                     className="hidden"
@@ -985,22 +955,33 @@ export const ClinicalLabsModule: React.FC = () => {
               <div className="flex items-start gap-3">
                 <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div className="text-xs text-slate-700 dark:text-slate-300">
-                  <p className="font-semibold text-slate-900 dark:text-white">Extraer resultados desde foto o PDF con IA</p>
-                  <p className="mt-0.5">La IA leerá los datos del documento y te pedirá confirmación manual en la tabla de abajo.</p>
+                  <p className="font-semibold text-slate-900 dark:text-white">Extraer resultados desde varias fotos o PDF con IA</p>
+                  <p className="mt-0.5">Puedes seleccionar todas las imágenes de tus estudios a la vez; se procesarán en orden para evitar errores y podrás guardarlas juntas.</p>
                 </div>
               </div>
               <label className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0">
                 <FileUp className="w-4 h-4" />
-                <span>{ocrLoading ? 'Analizando...' : 'Subir foto o PDF'}</span>
+                <span>{ocrLoading ? 'Analizando...' : 'Subir fotos o PDF'}</span>
                 <input
                   type="file"
+                  multiple
                   accept="image/*,.pdf,application/pdf"
-                  disabled={ocrLoading}
+                  disabled={ocrLoading || batchSaving}
                   onChange={handleFileOCR}
                   className="hidden"
                 />
               </label>
             </div>
+
+            <MultiLabBatchQueue
+              queue={batchQueue}
+              processing={ocrLoading}
+              savingAll={batchSaving}
+              onRetryItem={handleRetryQueueItem}
+              onRemoveItem={(id) => setBatchQueue((prev) => prev.filter((q) => q.id !== id))}
+              onClearAll={() => setBatchQueue([])}
+              onSaveAllDrafts={handleSaveAllBatchDrafts}
+            />
 
             {ocrNotice && (
               <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">

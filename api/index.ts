@@ -593,6 +593,33 @@ const extractLabSchema = z.object({
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
 });
 
+function extractCleanJson(raw: string): Record<string, unknown> {
+  const trimmed = (raw || '{}').trim();
+  const stripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(stripped) as Record<string, unknown>;
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const rec = err as { status?: number; code?: number | string; message?: string } | null;
+  const status = Number(rec?.status || rec?.code || 0);
+  const msg = String(rec?.message || '').toLowerCase();
+  return (
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('overloaded') ||
+    msg.includes('unavailable') ||
+    msg.includes('timeout')
+  );
+}
+
 app.post('/api/ai/extract-lab', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
   const parsed = extractLabSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -601,61 +628,83 @@ app.post('/api/ai/extract-lab', verifyFirebaseAuth, async (req: AuthedRequest, r
 
   try {
     const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: parsed.data.mimeType,
-              data: parsed.data.fileBase64,
-            },
-          },
-          {
-            text: `Extrae con precisión los indicadores clínicos visibles en este estudio de laboratorio en español de México.
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: parsed.data.mimeType,
+                  data: parsed.data.fileBase64,
+                },
+              },
+              {
+                text: `Extrae con precisión los indicadores clínicos visibles en este estudio de laboratorio en español de México.
 NO inventes valores, rangos ni unidades que no aparezcan en el documento. Si un dato numérico no está claro, omítelo o colócalo como texto en textValue.
 Clasifica la categoría en una de: "Química sanguínea", "Hemoglobina glucosilada", "Antígeno prostático", "Biometría hemática", "Examen general de orina", "Perfil de lípidos", "Perfil hepático", "Función renal", "Perfil tiroideo", u "Otro estudio".`,
-          },
-        ],
-      },
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            date: { type: Type.STRING, description: 'Fecha en formato YYYY-MM-DD si aparece visible.' },
-            labName: { type: Type.STRING },
-            category: { type: Type.STRING },
-            fasting: { type: Type.BOOLEAN },
-            indicators: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  name: { type: Type.STRING },
-                  numericValue: { type: Type.NUMBER },
-                  textValue: { type: Type.STRING },
-                  unit: { type: Type.STRING },
-                  labRefText: { type: Type.STRING },
-                  labMin: { type: Type.NUMBER },
-                  labMax: { type: Type.NUMBER },
-                },
-                required: ['name', 'unit', 'labRefText'],
               },
-            },
-            extractionWarning: { type: Type.STRING },
+            ],
           },
-          required: ['category', 'indicators'],
-        },
-      },
-    });
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                date: { type: Type.STRING, description: 'Fecha en formato YYYY-MM-DD si aparece visible.' },
+                labName: { type: Type.STRING },
+                category: { type: Type.STRING },
+                fasting: { type: Type.BOOLEAN },
+                indicators: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      name: { type: Type.STRING },
+                      numericValue: { type: Type.NUMBER },
+                      textValue: { type: Type.STRING },
+                      unit: { type: Type.STRING },
+                      labRefText: { type: Type.STRING },
+                      labMin: { type: Type.NUMBER },
+                      labMax: { type: Type.NUMBER },
+                    },
+                    required: ['name', 'unit', 'labRefText'],
+                  },
+                },
+                extractionWarning: { type: Type.STRING },
+              },
+              required: ['category', 'indicators'],
+            },
+          },
+        });
 
-    const extracted = JSON.parse((response.text || '{}').trim());
-    return res.json({ extracted });
+        const extracted = extractCleanJson(response.text || '{}');
+        return res.json({ extracted });
+      } catch (err: unknown) {
+        lastErr = err;
+        if (attempt < 2 && isTransientGeminiError(err)) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastErr || new Error('No se pudieron extraer los valores del archivo.');
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'No se pudieron extraer los valores del archivo.';
-    return res.status(502).json({ error: msg });
+    const rec = err as { status?: number; code?: number | string; message?: string } | null;
+    const status = Number(rec?.status || rec?.code || 0);
+    const rawMsg = err instanceof Error ? err.message : 'No se pudieron extraer los valores del archivo.';
+    if (status === 429 || rawMsg.toLowerCase().includes('resource_exhausted')) {
+      return res.status(429).json({
+        error: 'El servicio de lectura recibió muchas solicitudes seguidas. Espera unos segundos y reintenta.',
+      });
+    }
+    return res.status(502).json({ error: rawMsg });
   }
 });
 
