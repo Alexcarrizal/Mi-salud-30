@@ -655,29 +655,47 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             ) : (
               <div className="space-y-3 text-sm">
                 {flaggedLabIndicators.map((flag) => {
-                  const isHigh = flag.status === 'valoracion_medica';
+                  const isCritical = flag.status === 'valoracion_medica';
+                  const isElevated = flag.status === 'elevado';
+                  const isLow = flag.status === 'bajo';
+                  const boxClasses = isCritical
+                    ? 'bg-red-50/90 dark:bg-red-950/40 border-red-300 dark:border-red-800/80'
+                    : isElevated
+                    ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800/80'
+                    : isLow
+                    ? 'bg-sky-50/80 dark:bg-sky-950/30 border-sky-200 dark:border-sky-900/70'
+                    : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-900/60';
+                  const titleClasses = isCritical
+                    ? 'text-red-700 dark:text-red-300 font-bold'
+                    : isElevated
+                    ? 'text-rose-700 dark:text-rose-300 font-bold'
+                    : isLow
+                    ? 'text-sky-700 dark:text-sky-300 font-semibold'
+                    : 'text-amber-700 dark:text-amber-300 font-semibold';
+                  const statusText = isCritical
+                    ? '▲ Valoración médica'
+                    : isElevated
+                    ? '↑ Elevado'
+                    : isLow
+                    ? '↓ Bajo'
+                    : 'Cercano al límite';
                   return (
                     <div
                       key={`${flag.name}-${flag.date}`}
-                      className={`p-3.5 rounded-xl border space-y-1 ${
-                        isHigh
-                          ? 'bg-red-50/80 dark:bg-red-950/30 border-red-200 dark:border-red-900/70'
-                          : 'bg-orange-50/80 dark:bg-orange-950/30 border-orange-200 dark:border-orange-900/70'
-                      }`}
+                      className={`p-3.5 rounded-xl border space-y-1 ${boxClasses}`}
                     >
-                      <div
-                        className={`flex items-center gap-2 font-semibold text-xs ${
-                          isHigh ? 'text-red-700 dark:text-red-300' : 'text-orange-700 dark:text-orange-300'
-                        }`}
-                      >
-                        {isHigh ? (
-                          <AlertCircle className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <Stethoscope className="w-4 h-4 shrink-0" />
-                        )}
-                        <span>
-                          {flag.name}: {flag.valueText} {flag.unit}
-                        </span>
+                      <div className={`flex items-center justify-between gap-2 text-xs ${titleClasses}`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isCritical || isElevated ? (
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <Stethoscope className="w-4 h-4 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {flag.name}: <span className="font-mono tabular-nums">{flag.valueText}</span> {flag.unit}
+                          </span>
+                        </div>
+                        <span className="shrink-0">{statusText}</span>
                       </div>
                       <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                         {flag.note || 'Indicador fuera o cercano al límite de referencia. Coméntalo en tu próxima consulta médica.'}

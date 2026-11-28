@@ -648,17 +648,22 @@ export const ClinicalLabsModule: React.FC = () => {
                       liveStatus === 'valoracion_medica'
                         ? '#dc2626'
                         : liveStatus === 'elevado'
-                        ? '#ea580c'
+                        ? '#e11d48'
+                        : liveStatus === 'bajo'
+                        ? '#0284c7'
                         : '#d97706';
 
                     return (
                       <article
                         key={key}
-                        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 md:p-6 space-y-4"
+                        className={`rounded-2xl border p-5 md:p-6 space-y-4 ${disp.cardClass}`}
                       >
                         <div className="flex items-start justify-between gap-4">
                           <div>
-                            <p className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</p>
+                            <p className={`text-xs ${disp.textClass}`}>
+                              {disp.shortPrefix ? `${disp.shortPrefix} ` : ''}
+                              {disp.label}
+                            </p>
                             <h3 className="text-lg font-display font-bold text-slate-900 dark:text-white mt-0.5">
                               {indicator.name}
                             </h3>
@@ -668,9 +673,19 @@ export const ClinicalLabsModule: React.FC = () => {
                             </p>
                           </div>
                           <div className="text-right shrink-0 tabular-nums">
-                            <p className="text-2xl font-display font-bold text-slate-900 dark:text-white">
+                            <p
+                              className={`text-2xl font-display font-bold ${
+                                liveStatus === 'valoracion_medica'
+                                  ? 'text-red-700 dark:text-red-300'
+                                  : liveStatus === 'elevado'
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : liveStatus === 'bajo'
+                                  ? 'text-sky-700 dark:text-sky-300'
+                                  : 'text-slate-900 dark:text-white'
+                              }`}
+                            >
                               {indicator.numericValue !== undefined ? indicator.numericValue : indicator.textValue || '—'}{' '}
-                              <span className="text-xs font-normal text-slate-500">{indicator.unit}</span>
+                              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{indicator.unit}</span>
                             </p>
                             {previous && diff !== null ? (
                               <p className="text-xs text-slate-500 flex items-center justify-end gap-1 mt-0.5">
@@ -832,20 +847,26 @@ export const ClinicalLabsModule: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {report.indicators.map((ind, idx) => {
-                            const disp = getLabStatusDisplay(classifyLabIndicator(ind));
+                            const liveStatus = classifyLabIndicator(ind);
+                            const disp = getLabStatusDisplay(liveStatus);
                             return (
-                              <tr key={`${report.id}-${ind.key}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                              <tr key={`${report.id}-${ind.key}-${idx}`} className={`transition-colors ${disp.rowClass}`}>
                                 <td className="py-2.5 px-4">
-                                  <p className="font-medium text-slate-900 dark:text-slate-100">{ind.name}</p>
+                                  <p className={disp.nameClass}>{ind.name}</p>
                                   {ind.clinicalNote && (
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
+                                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 max-w-md">
                                       {ind.clinicalNote}
                                     </p>
                                   )}
                                 </td>
-                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                <td className={`py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap ${disp.valueClass}`}>
+                                  {disp.shortPrefix ? (
+                                    <span className="mr-1 font-sans" aria-hidden="true">
+                                      {disp.shortPrefix}
+                                    </span>
+                                  ) : null}
                                   {ind.numericValue !== undefined ? ind.numericValue : ind.textValue}{' '}
-                                  <span className="text-xs font-sans font-normal text-slate-500">{ind.unit}</span>
+                                  <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">{ind.unit}</span>
                                 </td>
                                 <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-slate-400">
                                   <div>{ind.labRefText}</div>
@@ -854,7 +875,10 @@ export const ClinicalLabsModule: React.FC = () => {
                                   )}
                                 </td>
                                 <td className="py-2.5 px-4">
-                                  <span className={`text-xs font-semibold ${disp.textClass}`}>{disp.label}</span>
+                                  <span className={`text-xs ${disp.textClass}`}>
+                                    {disp.shortPrefix ? `${disp.shortPrefix} ` : ''}
+                                    {disp.label}
+                                  </span>
                                 </td>
                               </tr>
                             );

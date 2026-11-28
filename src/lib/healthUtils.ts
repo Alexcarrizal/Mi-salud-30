@@ -375,39 +375,69 @@ export function normalizeLabReport(report: LabReport): LabReport {
 
 export function getLabStatusDisplay(status: LabIndicatorStatus): {
   label: string;
+  shortPrefix: string;
   textClass: string;
   bgClass: string;
+  rowClass: string;
+  valueClass: string;
+  nameClass: string;
+  cardClass: string;
 } {
   switch (status) {
     case 'valoracion_medica':
       return {
         label: 'Requiere valoración médica',
-        textClass: 'text-red-700 dark:text-red-300',
-        bgClass: 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900',
+        shortPrefix: '▲',
+        textClass: 'text-red-700 dark:text-red-300 font-bold',
+        bgClass: 'bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-800',
+        rowClass: 'bg-red-100/75 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-950/70',
+        valueClass: 'text-red-700 dark:text-red-300 font-bold text-[15px]',
+        nameClass: 'font-bold text-red-950 dark:text-red-100',
+        cardClass: 'bg-red-50/60 dark:bg-red-950/30 border-red-300 dark:border-red-800/80',
       };
     case 'elevado':
       return {
         label: 'Elevado',
-        textClass: 'text-orange-700 dark:text-orange-300',
-        bgClass: 'bg-orange-50 dark:bg-orange-950/50 border-orange-200 dark:border-orange-900',
+        shortPrefix: '↑',
+        textClass: 'text-rose-700 dark:text-rose-300 font-bold',
+        bgClass: 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800',
+        rowClass: 'bg-rose-50/95 dark:bg-rose-950/40 hover:bg-rose-100/75 dark:hover:bg-rose-950/60',
+        valueClass: 'text-rose-700 dark:text-rose-300 font-bold text-[15px]',
+        nameClass: 'font-bold text-rose-950 dark:text-rose-100',
+        cardClass: 'bg-rose-50/55 dark:bg-rose-950/25 border-rose-300 dark:border-rose-800/80',
       };
     case 'bajo':
       return {
         label: 'Bajo',
-        textClass: 'text-amber-700 dark:text-amber-300',
-        bgClass: 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-900',
+        shortPrefix: '↓',
+        textClass: 'text-sky-700 dark:text-sky-300 font-bold',
+        bgClass: 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-800',
+        rowClass: 'bg-sky-50/75 dark:bg-sky-950/30 hover:bg-sky-100/60 dark:hover:bg-sky-950/50',
+        valueClass: 'text-sky-700 dark:text-sky-300 font-bold',
+        nameClass: 'font-semibold text-sky-950 dark:text-sky-100',
+        cardClass: 'bg-sky-50/40 dark:bg-sky-950/20 border-sky-200 dark:border-sky-900',
       };
     case 'cercano_limite':
       return {
         label: 'Cercano al límite',
-        textClass: 'text-amber-700 dark:text-amber-300',
+        shortPrefix: '',
+        textClass: 'text-amber-700 dark:text-amber-300 font-semibold',
         bgClass: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900',
+        rowClass: 'bg-amber-50/40 dark:bg-amber-950/15 hover:bg-amber-50/70 dark:hover:bg-amber-950/25',
+        valueClass: 'text-amber-800 dark:text-amber-200 font-semibold',
+        nameClass: 'font-medium text-slate-900 dark:text-slate-100',
+        cardClass: 'bg-white dark:bg-slate-900 border-amber-200 dark:border-amber-900/70',
       };
     default:
       return {
         label: 'Dentro del rango',
-        textClass: 'text-emerald-700 dark:text-emerald-300',
+        shortPrefix: '',
+        textClass: 'text-emerald-700 dark:text-emerald-400 font-medium',
         bgClass: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900',
+        rowClass: 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30',
+        valueClass: 'text-slate-900 dark:text-white font-semibold',
+        nameClass: 'font-medium text-slate-900 dark:text-slate-100',
+        cardClass: 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800',
       };
   }
 }
