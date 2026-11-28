@@ -708,6 +708,239 @@ Clasifica la categoría en una de: "Química sanguínea", "Hemoglobina glucosila
   }
 });
 
+// === RECIPE PREPARATION VIDEOS (YouTube + oEmbed verification + Gemini Search fallback) ===
+interface RecipeVideoItem {
+  videoId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  thumbnail: string;
+  embedUrl: string;
+  watchUrl: string;
+}
+
+const recipeVideoCache = new Map<string, { videos: RecipeVideoItem[]; expiresAt: number }>();
+const VIDEO_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function parseDurationMinutes(duration: string): number | null {
+  if (!duration) return null;
+  const parts = duration.split(':').map((p) => parseInt(p, 10));
+  if (parts.some((n) => Number.isNaN(n))) return null;
+  if (parts.length === 2) return parts[0] + parts[1] / 60;
+  if (parts.length === 3) return parts[0] * 60 + parts[1] + parts[2] / 60;
+  return null;
+}
+
+function buildRecipeVideoItem(videoId: string, title: string, channel: string, duration = ''): RecipeVideoItem {
+  return {
+    videoId,
+    title: title.trim() || 'Video de preparación',
+    channel: channel.trim() || 'YouTube',
+    duration: duration.trim(),
+    thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&hl=es`,
+    watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+  };
+}
+
+async function verifyEmbeddableYouTube(
+  candidates: Array<{ videoId: string; title: string; channel: string; duration: string }>
+): Promise<RecipeVideoItem[]> {
+  const unique = new Map<string, { videoId: string; title: string; channel: string; duration: string }>();
+  for (const c of candidates) {
+    if (YOUTUBE_ID_RE.test(c.videoId) && !unique.has(c.videoId)) {
+      unique.set(c.videoId, c);
+    }
+  }
+  const list = Array.from(unique.values()).slice(0, 8);
+  const checks = await Promise.all(
+    list.map(async (c) => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const oeRes = await fetch(
+          `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${c.videoId}`)}`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timer);
+        if (!oeRes.ok) return null;
+        const oe = (await oeRes.json()) as { title?: string; author_name?: string };
+        return buildRecipeVideoItem(
+          c.videoId,
+          c.title || oe.title || 'Video de preparación',
+          c.channel || oe.author_name || 'YouTube',
+          c.duration
+        );
+      } catch {
+        return null;
+      }
+    })
+  );
+  return checks.filter((item): item is RecipeVideoItem => item !== null).slice(0, 4);
+}
+
+async function searchYouTubeCookingVideos(searchQuery: string): Promise<RecipeVideoItem[]> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const ytRes = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=es&gl=MX`,
+      {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'es-MX,es;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.es+FX+667',
+        },
+      }
+    );
+    clearTimeout(timer);
+    if (!ytRes.ok) return [];
+
+    const html = await ytRes.text();
+    const match = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+    if (!match) return [];
+
+    const data = JSON.parse(match[1]) as {
+      contents?: {
+        twoColumnSearchResultsRenderer?: {
+          primaryContents?: {
+            sectionListRenderer?: {
+              contents?: Array<{
+                itemSectionRenderer?: {
+                  contents?: Array<{
+                    videoRenderer?: {
+                      videoId?: string;
+                      title?: { runs?: Array<{ text?: string }> };
+                      ownerText?: { runs?: Array<{ text?: string }> };
+                      lengthText?: { simpleText?: string };
+                    };
+                  }>;
+                };
+              }>;
+            };
+          };
+        };
+      };
+    };
+
+    const sections =
+      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    const rawCandidates: Array<{ videoId: string; title: string; channel: string; duration: string }> = [];
+
+    for (const sec of sections) {
+      const items = sec?.itemSectionRenderer?.contents || [];
+      for (const it of items) {
+        const v = it?.videoRenderer;
+        if (!v?.videoId || !YOUTUBE_ID_RE.test(v.videoId)) continue;
+        const duration = v.lengthText?.simpleText || '';
+        const mins = parseDurationMinutes(duration);
+        // Skip live streams (no duration) and excessively long compilations
+        if (mins === null || mins > 25) continue;
+        const title = v.title?.runs?.map((r) => r.text || '').join('') || '';
+        const channel = v.ownerText?.runs?.[0]?.text || '';
+        rawCandidates.push({ videoId: v.videoId, title, channel, duration });
+        if (rawCandidates.length >= 8) break;
+      }
+      if (rawCandidates.length >= 8) break;
+    }
+
+    if (rawCandidates.length === 0) return [];
+    return await verifyEmbeddableYouTube(rawCandidates);
+  } catch {
+    return [];
+  }
+}
+
+async function searchVideosViaGeminiGrounding(searchQuery: string): Promise<RecipeVideoItem[]> {
+  if (!process.env.GEMINI_API_KEY) return [];
+  try {
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Busca en YouTube 4 videos tutoriales cortos y claros en español sobre: "${searchQuery}". Incluye los enlaces completos de youtube.com/watch?v=...`,
+      config: {
+        tools: [{ googleSearch: {} }],
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const candidates: Array<{ videoId: string; title: string; channel: string; duration: string }> = [];
+    const extractIdsFromText = (text: string, fallbackTitle = '') => {
+      const re = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        candidates.push({ videoId: m[1], title: fallbackTitle, channel: '', duration: '' });
+      }
+    };
+
+    const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    for (const chunk of chunks) {
+      const uri = chunk?.web?.uri || '';
+      const title = chunk?.web?.title || '';
+      if (uri) extractIdsFromText(uri, title);
+    }
+    if (response.text) {
+      extractIdsFromText(response.text);
+    }
+
+    if (candidates.length === 0) return [];
+    return await verifyEmbeddableYouTube(candidates);
+  } catch {
+    return [];
+  }
+}
+
+app.get('/api/recipes/videos', verifyFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!rawQ || rawQ.length > 140) {
+      return res.status(400).json({ error: 'Consulta de receta inválida.' });
+    }
+
+    const lower = rawQ.toLowerCase();
+    const searchQuery =
+      lower.includes('receta') || lower.includes('como ') || lower.includes('cómo ')
+        ? `${rawQ} paso a paso`
+        : `${rawQ} receta facil paso a paso`;
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
+
+    const cacheKey = searchQuery.toLowerCase();
+    const cached = recipeVideoCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ videos: cached.videos, searchUrl });
+    }
+
+    let videos = await searchYouTubeCookingVideos(searchQuery);
+    if (videos.length === 0) {
+      videos = await searchVideosViaGeminiGrounding(searchQuery);
+    }
+
+    if (videos.length > 0) {
+      if (recipeVideoCache.size >= 200) {
+        const firstKey = recipeVideoCache.keys().next().value;
+        if (firstKey) recipeVideoCache.delete(firstKey);
+      }
+      recipeVideoCache.set(cacheKey, {
+        videos,
+        expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
+      });
+    }
+
+    return res.json({ videos, searchUrl });
+  } catch (err: unknown) {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 140) : '';
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${rawQ} receta facil`)}`;
+    return res.status(200).json({
+      videos: [],
+      searchUrl,
+      error: err instanceof Error ? err.message : 'No se pudieron cargar los videos.',
+    });
+  }
+});
+
 // Health check
 app.get('/api/health', (_req, res) => {
   res.json({
