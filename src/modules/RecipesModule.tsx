@@ -29,6 +29,7 @@ import { generateMealPrepPlan, getISOWeekKey, playSoftAlertTone } from '../lib/h
 interface RecipesModuleProps {
   initialRecipeId?: string | null;
   autoStartCooking?: boolean;
+  initialDetailTab?: 'receta' | 'video';
   onClearInitialRecipe?: () => void;
 }
 
@@ -48,6 +49,7 @@ const FILTER_OPTIONS: { key: 'todos' | RecipeTag; label: string }[] = [
 export const RecipesModule: React.FC<RecipesModuleProps> = ({
   initialRecipeId,
   autoStartCooking,
+  initialDetailTab = 'receta',
   onClearInitialRecipe,
 }) => {
   const { weeklyMenus } = useHealth();
@@ -79,12 +81,13 @@ export const RecipesModule: React.FC<RecipesModuleProps> = ({
     if (!initialRecipeId) return;
     const found = getRecipeById(initialRecipeId);
     setActiveTab('recetario');
+    setDetailTab(initialDetailTab);
     setSelectedRecipe(found);
     if (autoStartCooking) {
-      startCookingMode(found);
+      startCookingMode(found, initialDetailTab === 'video');
     }
     onClearInitialRecipe?.();
-  }, [initialRecipeId, autoStartCooking, onClearInitialRecipe]);
+  }, [initialRecipeId, autoStartCooking, initialDetailTab, onClearInitialRecipe]);
 
   const currentWeekMenu = useMemo(() => {
     const wk = getISOWeekKey();
@@ -435,6 +438,16 @@ export const RecipesModule: React.FC<RecipesModuleProps> = ({
                 accentColor={selectedRecipe.accentColor}
                 className="w-full h-48 sm:h-56"
               />
+              {detailTab === 'receta' && (
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('video')}
+                  className="absolute bottom-3 left-3 min-h-[38px] px-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs transition-colors"
+                >
+                  <PlayCircle className="w-4 h-4 text-emerald-400" />
+                  Ver video de preparación
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedRecipe(null)}
@@ -609,22 +622,37 @@ export const RecipesModule: React.FC<RecipesModuleProps> = ({
               )}
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex items-center justify-end gap-3">
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => setSelectedRecipe(null)}
-                className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200"
+                onClick={() => setDetailTab((t) => (t === 'video' ? 'receta' : 'video'))}
+                className={`min-h-[44px] px-4 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 transition-colors ${
+                  detailTab === 'video'
+                    ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
+                }`}
               >
-                Cerrar
+                <PlayCircle className="w-4 h-4" />
+                {detailTab === 'video' ? 'Ver ingredientes y pasos' : 'Ver video'}
               </button>
-              <button
-                type="button"
-                onClick={() => startCookingMode(selectedRecipe)}
-                className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-sm font-semibold text-white inline-flex items-center gap-2"
-              >
-                <ChefHat className="w-4 h-4" />
-                Comenzar preparación
-              </button>
+
+              <div className="flex items-center gap-2.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRecipe(null)}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startCookingMode(selectedRecipe)}
+                  className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-sm font-semibold text-white inline-flex items-center gap-2"
+                >
+                  <ChefHat className="w-4 h-4" />
+                  Comenzar preparación
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -653,10 +681,10 @@ export const RecipesModule: React.FC<RecipesModuleProps> = ({
                     setShowCookingVideo(next);
                     if (next) stopSpeech();
                   }}
-                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                     showCookingVideo
                       ? 'bg-emerald-600 border-emerald-600 text-white'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
                   }`}
                 >
                   <Video className="w-4 h-4" />

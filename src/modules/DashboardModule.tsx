@@ -8,6 +8,7 @@ import {
   Clock,
   Droplets,
   Flame,
+  PlayCircle,
   Scale,
   Sparkles,
   Stethoscope,
@@ -31,7 +32,7 @@ import { FoodVisual } from '../components/FoodVisual';
 
 interface DashboardModuleProps {
   onNavigate: (module: ModuleId) => void;
-  onOpenRecipe: (recipeId: string, startCooking?: boolean) => void;
+  onOpenRecipe: (recipeId: string, startCooking?: boolean, initialTab?: 'receta' | 'video') => void;
   onOpenOnboarding: () => void;
 }
 
@@ -560,6 +561,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   >
                     <ChefHat className="w-4 h-4" />
                     <span>Comenzar preparación</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenRecipe(nextMeal.recipe.id, false, 'video')}
+                    className="min-h-[40px] px-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 flex items-center gap-1.5 transition-colors"
+                  >
+                    <PlayCircle className="w-4 h-4" />
+                    <span>Ver video</span>
                   </button>
                   <button
                     type="button"

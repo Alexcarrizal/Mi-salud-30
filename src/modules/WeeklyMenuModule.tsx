@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   Lock,
+  PlayCircle,
   Printer,
   RefreshCw,
   Repeat,
@@ -32,7 +33,7 @@ import { INITIAL_WEEKLY_MENU_DAYS } from '../data/initialClinicalData';
 import { FoodVisual } from '../components/FoodVisual';
 
 interface WeeklyMenuModuleProps {
-  onOpenRecipe: (recipeId: string, startCooking?: boolean) => void;
+  onOpenRecipe: (recipeId: string, startCooking?: boolean, initialTab?: 'receta' | 'video') => void;
 }
 
 const FILTER_TAGS: { id: RecipeTag; label: string }[] = [
@@ -568,7 +569,7 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => onOpenRecipe(recipe.id, false)}
+                      onClick={() => onOpenRecipe(recipe.id, false, 'receta')}
                       className="min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                     >
                       <ChefHat className="w-3.5 h-3.5" />
@@ -576,16 +577,25 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSwapReason(SWAP_REASONS[0]);
-                        setSwapTarget({ day: activeDay, slotKey: mealKey });
-                      }}
-                      className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5"
+                      onClick={() => onOpenRecipe(recipe.id, false, 'video')}
+                      className="min-h-[40px] rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5"
                     >
-                      <Repeat className="w-3.5 h-3.5" />
-                      <span>Cambiar platillo</span>
+                      <PlayCircle className="w-3.5 h-3.5" />
+                      <span>Ver video</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwapReason(SWAP_REASONS[0]);
+                      setSwapTarget({ day: activeDay, slotKey: mealKey });
+                    }}
+                    className="w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    <span>Cambiar platillo</span>
+                  </button>
                 </div>
               </article>
             );
@@ -594,7 +604,7 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
 
         {/* Optional Snack & Recommended Drinks */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Colación opcional</p>
               <p className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">
@@ -602,13 +612,23 @@ export const WeeklyMenuModule: React.FC<WeeklyMenuModuleProps> = ({ onOpenRecipe
               </p>
             </div>
             {dayData.colacion && (
-              <button
-                type="button"
-                onClick={() => onOpenRecipe(dayData.colacion!.recipeId, false)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
-              >
-                Ver preparación
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenRecipe(dayData.colacion!.recipeId, false, 'video')}
+                  className="min-h-[38px] px-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  Video
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenRecipe(dayData.colacion!.recipeId, false, 'receta')}
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                >
+                  Ver preparación
+                </button>
+              </div>
             )}
           </div>
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">

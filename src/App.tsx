@@ -103,16 +103,22 @@ const AppShell: React.FC = () => {
   // Cross-module recipe deep link
   const [pendingRecipeId, setPendingRecipeId] = useState<string | null>(null);
   const [pendingAutoCook, setPendingAutoCook] = useState(false);
+  const [pendingDetailTab, setPendingDetailTab] = useState<'receta' | 'video'>('receta');
 
-  const handleOpenRecipe = useCallback((recipeId: string, startCooking = false) => {
-    setPendingRecipeId(recipeId);
-    setPendingAutoCook(startCooking);
-    setActiveModule('recetario');
-  }, []);
+  const handleOpenRecipe = useCallback(
+    (recipeId: string, startCooking = false, initialTab: 'receta' | 'video' = 'receta') => {
+      setPendingRecipeId(recipeId);
+      setPendingAutoCook(startCooking);
+      setPendingDetailTab(initialTab);
+      setActiveModule('recetario');
+    },
+    [],
+  );
 
   const handleClearInitialRecipe = useCallback(() => {
     setPendingRecipeId(null);
     setPendingAutoCook(false);
+    setPendingDetailTab('receta');
   }, []);
 
   // Handle URL query params & Service Worker push notification actions
@@ -234,6 +240,7 @@ const AppShell: React.FC = () => {
           <RecipesModule
             initialRecipeId={pendingRecipeId}
             autoStartCooking={pendingAutoCook}
+            initialDetailTab={pendingDetailTab}
             onClearInitialRecipe={handleClearInitialRecipe}
           />
         );
